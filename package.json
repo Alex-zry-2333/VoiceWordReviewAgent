@@ -1,0 +1,29 @@
+{
+  "name": "voice-word-review-agent",
+  "version": "0.1.0",
+  "description": "AI 语音修改 Word 助手 — 实时会议感知型文档编辑智能体",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint src/**/*.ts",
+    "dev": "tsc --watch"
+  },
+  "keywords": [
+    "voice", "word", "meeting", "editor", "agent",
+    "ASR", "TTS", "dsh", "office-automation"
+  ],
+  "author": "Kimi Claw",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  },
+  "dependencies": {
+    "events": "^3.3.0"
+  }
+}
