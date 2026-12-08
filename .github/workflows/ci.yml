@@ -14,7 +14,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
+      # 仓库为 SHA-256 对象格式，checkout 需 v6.0.3+（actions/checkout#2439）
+      - uses: actions/checkout@v6
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -35,7 +36,8 @@ jobs:
     name: TypeScript demo (vitest + tsc)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # 仓库为 SHA-256 对象格式，checkout 需 v6.0.3+（actions/checkout#2439）
+      - uses: actions/checkout@v6
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
