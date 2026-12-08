@@ -106,6 +106,21 @@ export class RuleBasedClassifier implements SemanticClassifier {
   ): Promise<ClassifiedUtterance> {
     const text = utterance.text.trim();
 
+    // 修改建议优先于 REFERENCE，但必须有明确修改目标 — 
+    // "把第二条改成X" 是提案；"同意，可以这么改" 只是含"改"字的附议
+    const hasEditKeywords = /(改|修改|删除|去掉|换成|增加|添加|调整为|改为)/.test(text);
+    const hasTarget = /(第[一二三四五六七八九十\d]+条|这段|这句|这个|那条)/.test(text);
+
+    if (hasEditKeywords && hasTarget) {
+      return {
+        ...utterance,
+        type: UtteranceType.PROPOSAL,
+        classificationScore: 0.85,
+        extractedTarget: this.extractTarget(text),
+        extractedSuggestion: this.extractSuggestion(text),
+      };
+    }
+
     // 按优先级匹配关键词
     for (const [type, patterns] of this.keywords) {
       for (const pattern of patterns) {
@@ -119,16 +134,12 @@ export class RuleBasedClassifier implements SemanticClassifier {
       }
     }
 
-    // 检查是否包含修改建议特征
-    const hasEditKeywords = /(改|修改|删除|去掉|换成|增加|添加|调整为|改为)/.test(text);
-    const hasTarget = /(第[一二三四五六七八九十\d]+条|这段|这句|这个|那条)/.test(text);
-
+    // 无明确目标但含修改动词 → 仍是提案（如 "把升级改造改成提质升级"）
     if (hasEditKeywords) {
       return {
         ...utterance,
         type: UtteranceType.PROPOSAL,
-        classificationScore: hasTarget ? 0.85 : 0.7,
-        extractedTarget: hasTarget ? this.extractTarget(text) : undefined,
+        classificationScore: 0.7,
         extractedSuggestion: this.extractSuggestion(text),
       };
     }

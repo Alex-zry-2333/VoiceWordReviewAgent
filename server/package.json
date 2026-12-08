@@ -1,0 +1,9 @@
+{
+  "name": "vwr-core",
+  "private": true,
+  "version": "0.2.0",
+  "description": "VoiceWordReviewAgent Python core server (FastAPI)",
+  "scripts": {
+    "dev": ".venv\\Scripts\\python.exe -m app.server"
+  }
+}

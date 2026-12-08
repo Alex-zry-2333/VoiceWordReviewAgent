@@ -1,0 +1,162 @@
+# VoiceWordReviewAgent 项目长期记忆
+
+> 用途：跨会话接续项目背景、已确认决策、实测结论和后续工作。新会话开始时先阅读本文件。
+>
+> 最近整理：2026-12-08
+
+## 1. 项目目标
+
+VoiceWordReviewAgent 用于真实 Word 文档评审会：持续采集会议语音并转写，识别议题、修改提案、共识与决议，在安全和可追溯的前提下修改真实 Word 文档，最后导出定稿、留痕文档和会议纪要。
+
+项目来源：`git@github.com:Alex-zry-2333/VoiceWordReviewAgent.git`（用户从 Claw 备份恢复；仓库使用 SHA-256 对象格式）。
+
+本地项目根目录：`C:\Users\97852\Documents\ALex的黑曜石\VoiceWordReviewAgent`
+
+## 2. 用户已确认的技术方向
+
+1. 后端改用 **Python**，不采用 Go，不继续沿用旧 Node 服务做新功能开发。
+2. 保留现有前端交互思路，主要语音识别能力继续使用 **Edge 浏览器**。
+3. 使用 **Docker Compose** 部署；使用 **Redis** 保存会议过程中的发言流、议题、决议、审计和状态，方便恢复与修改，会后落盘到文件。
+4. Word COM 无法在 Linux 容器内直接驱动桌面 Word，因此采用 **Windows 宿主机 word-agent**：Python + pywin32，出站连接核心服务，操作真实 Microsoft Word。
+5. 界面应简洁、功能导向，不单纯堆美化。重点突出：当前议题、待确认决议、识别文本及置信度、修改前后差异、文档定位和会议状态。
+6. 真实 Word 文档可能有 **60 多页**，必须支持大文档，不能沿用当前小文档全文加载方式。
+7. 必须专门处理语音识别失真和准确性问题，不能把识别文本直接等同于可执行的修改命令。
+
+## 3. 目标架构
+
+- `core`：Python + FastAPI，负责会议状态机、提案/决议、编辑守卫、审计和 API。
+- 前端：保留浏览器交互，实时通道迁移到 WebSocket，支持整场会议持续记录。
+- `Redis`：会议热状态、发言事件、议题、决议、审计、恢复所需数据。
+- `word-agent`：运行在 Windows 宿主机，Python + pywin32，通过 Word COM 读取、定位、修改、保存和撤销真实文档；出站连接 core。
+- `Docker Compose`：编排 core、Redis 等服务；word-agent 不放进 Linux 容器。
+- 会后输出：定稿 docx、保留修订/留痕 docx、会议纪要 Markdown 等。
+
+详细方案见 `specs/04-python-refactor-architecture.md`。
+
+## 4. 大文档设计约束
+
+真实文档可能超过 60 页，必须做到：
+
+- 分页或分段加载，避免在界面一次性渲染全文。
+- 建立文档结构缓存，保存标题、章节、条款、段落标识和位置映射。
+- 按段落或范围检索，支持从“第二条”“第二章节”等语音引用定位目标。
+- 编辑只读取必要上下文，不要每条发言都读取整篇文档。
+- 修改后做局部回读验证，展示修改前后差异。
+- 文档外部发生变化时进行增量刷新，并处理缓存失效。
+- 避免大文档全文频繁序列化、传输和复制，降低延迟与误改风险。
+
+## 5. 语音识别准确性要求
+
+- Edge 浏览器识别为主；FunASR / Whisper 离线方案保留为备选。
+- 支持专业热词、项目术语表、章节名称和条款编号的识别纠偏。
+- 管理发言人及角色，保留“谁说了什么”的会议记录。
+- 展示识别置信度；低置信度内容禁止自动执行修改。
+- 对关键数字、金额、日期、比例和否定词进行重点复核，必要时逐字确认。
+- 对含糊指令提供二次确认，例如目标条款不明确、替换文本不完整或存在多个匹配项。
+- 可保留原始音频与识别文本的对应关系，便于追溯和纠错；具体保留策略需考虑隐私与存储。
+- TTS 朗读期间隔离回声，避免系统把自己的朗读识别成新指令。
+- 整场会议应持续聆听和记录，不能要求用户每说一句就点击一次话筒。
+
+## 6. 当前实现与已验证能力
+
+原项目为 TypeScript v0.1.0，已有议题状态机、提案/决议、编辑守卫、Word 适配器和朗读器。
+
+已增加的演示能力：
+
+- `demo/`：交互 CLI、剧本演示、真实文件传输、TTS、Word COM 桥接、Web 服务及前端。
+- `demo/word-bridge.ps1`、`demo/word-com-transport.mjs`：常驻 PowerShell + Base64 JSON 行协议，驱动真实 Word，支持读、查、替换、删除、插入、保存、撤销和修订模式。
+- `demo/asr-listen.ps1`：单次 Windows zh-CN 语音识别。
+- `demo/asr-continuous.ps1`：持续识别实验脚本。
+- `demo/web-server.mjs`、`demo/public/index.html`：三栏会议界面，当前为 SSE + REST，不是 WebSocket。
+- `启动交互界面.bat`：默认 7100 端口。
+- `README.md`：包含使用说明。
+
+已验证：
+
+- 本机 Word 版本 16.0；COM 读、改、保存、撤销均成功。
+- 本机有 zh-CN 和 en-US 的 Microsoft Speech Recognizer 8.0；单次识别曾把环境音识别成“行”，只能证明麦克风与识别链路可用，不能证明识别准确率。
+- 原 63 个单元测试在分类器修复后全部通过；`npm run build` 成功。
+- API 实测：LOW 提案 → 共识 → 执行 → 真实 Word 修改成功；HIGH 金额修改 → 守卫确认 → 执行成功。
+- 带修订的 `w:ins` / `w:del` 能保存到 docx。
+- 持续聆听启动/停止端点曾成功，但持续识别的真实语音全流程尚未完成验证。
+
+## 7. 已修复的规则分类问题
+
+`src/meeting/coordinator.ts` 中规则分类器已调整：
+
+- “把第二条改成第二章节”同时含条款引用和修改动词，原先被误判为 REFERENCE；现在带明确目标的修改指令优先判为 PROPOSAL。
+- 无明确目标但含修改动词时，在关键词循环后再判 PROPOSAL。
+- “同意，可以这么改”“不同意这样改”仍走 AGREEMENT / OBJECTION。
+- 修复后 63 个测试全部通过。
+
+Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案后自动注入组长“同意”以达成共识并执行。HIGH 仍需人工确认，CRITICAL 当前被硬拦截。
+
+注意：这只是临时演示逻辑。Python 版必须把“自动确认”设计为明确、可配置的策略，不能隐式伪装成真人同意。
+
+持续聆听期间通过 `ttsSpeaking` 丢弃 ASR 结果，避免 TTS 回声自触发。
+
+## 8. 已知问题与安全注意事项
+
+- 最后一次 7100 服务任务已被终止，不应假定服务仍在运行。
+- 曾残留多个 WINWORD 进程。不要盲杀所有 Word；先枚举文档，只关闭名称含“评审”的测试文档，并避免影响用户其他文档。
+- `demo/实测-评审文档.docx` 曾因孤儿 Word / EBUSY 流程被写成 13 个空段落，这是已确认的损坏状态。
+- `demo/评审样例.docx` 和 `demo/sample-doc.txt` 完好，可从样例恢复测试文档。
+- 已在桥接 `replace_all` 和 Web `/api/reset` 增加“空文本拒绝”保护，但加保护后没有重新做端到端验证。
+- README 称 CRITICAL 可“逐字确认”，但现有代码在守卫 `passed:false` 后直接失败，走不到人工确认。Python 迁移时必须明确采用“硬拦截”还是“逐字确认后可执行”；未经用户确认不要擅自改变安全策略。
+
+## 9. Python 迁移顺序
+
+按 `specs/04-python-refactor-architecture.md` 分阶段实施：
+
+1. **P1：核心模块迁移**。用 Python 重建会议核心逻辑，以 pytest 等价覆盖并通过现有 63 个测试。
+2. **P2：实时通道**。实现 WebSocket，承载持续识别、发言事件、议题/决议和文档差异更新。
+3. **P3：Windows word-agent**。实现真实 Word 操作、大文档定位与离线队列。
+4. **P4：Redis 与恢复**。会议过程双写、持久化、崩溃恢复和会后落盘。
+5. **P5：部署与交付**。Docker Compose、定稿/留痕 docx 和会议纪要导出。
+
+**P1 已完成（2026-12-08）**：`server/` 下建立 Python 3.12 工程，63 个 pytest 用例全部通过。
+
+- 结构：`server/app/core/`（models / state_machine / decision / guard / word_adapter / reader / coordinator / events），`server/tests/`（5 个测试文件，与 TS 一一对应）。
+- 虚拟环境在 `server/.venv/`（已 gitignore），运行测试：`cd server && ./.venv/Scripts/python.exe -m pytest -q`。
+- 数据模型用 pydantic v2，字段 snake_case + camelCase alias，`model_dump(by_alias=True)` 与 TS 版 JSON 完全一致（供 P2 WebSocket 使用）。
+- 安全策略保持不变：CRITICAL 仍为硬拦截（EditGuard `passed=false`），未改成"逐字确认后可执行"；分歧仍待用户决定。
+- 移植时的有意适配（语义等价，非逐行）：
+  - MockOfficeTransport 用 `str.replace(old, new, 1)` 对齐 JS `String.replace` 只替换首个匹配。
+  - 守卫频率限制用 60 秒时间戳列表替代 TS 的 setTimeout 衰减。
+  - 朗读后台任务用 `asyncio.create_task` + `await asyncio.sleep(0)` 对齐 TS 微任务推进语义（保证打断测试在 `process_utterance` 返回后即看到 READING 状态）。
+  - `request_human_confirm` 用 Future + `loop.call_later(30)`，监听者通过事件载荷里的 `resolve(bool)` 应答，无人响应 30 秒默认拒绝。
+- 已保留 TS 原有行为（包括 quirks）：协调器守卫审计始终记 `guard.passed`；决议执行成功时议题转换 `edit_success` 因缺少 `execution_started` 前置会静默失败（议题停留 CONFIRMED）——TS 同样如此，未"修复"。
+
+**P2–P5 已完成（2026-12-08），冒烟全绿**：
+
+- **P2 通道**：`server/app/server.py`（FastAPI，WS `/ws` 浏览器通道 + WS `/ws/word-agent` agent 通道 + REST `/api/state|audit|doc|meeting/*|export`）；`server/app/runtime.py`（装配/广播/发言人表/直接执行模式/导出）；`server/static/index.html`（WS 版三栏界面，Edge Web Speech 持续聆听 + speechSynthesis TTS + 确认弹窗 + 断线重连）；`server/app/remote_tts.py`、`server/app/word_agent_transport.py`。
+- **P3 word-agent**：`word-agent/agent.py`（pywin32，出站 WS + 10s 心跳 + 指数退避重连；实现 read/find/edit/delete/insert/save/undo/set_revisions/replace_all/office_export；COM 调用走 `asyncio.to_thread` 避免堵心跳）。
+- **P4 持久化**：`server/app/persistence.py`（Redis Hash/Stream/List 双写 + 崩溃恢复入口 + agent 离线队列；未设 REDIS_URL 自动降级 JSON 文件到 output/）。协调器新增 `audit_sink` 钩子外发审计。
+- **P5 交付**：`server/Dockerfile`、`docker-compose.yml`（core+redis，AOF，healthcheck）、`server/app/export.py`（会议纪要 md + 经 agent 导出定稿/留痕 docx base64）。
+- **关键坑（已修）**：WS 单连接上任何"等响应"的操作都不能串行 await——浏览器消息一律 `create_task`（否则守卫确认等不到同连接的应答）；agent attach 补发和接入后初始化也必须放后台任务，因为响应只能由接收循环读取。
+- **测试**：`server/tests/test_server_e2e.py` 7 个端到端用例（真实 uvicorn + WS 客户端 + 假 agent），总计 **70 个测试全绿**。
+- **真实冒烟已验证**（7100 端口 + word-agent + 真实 Word）：低风险直接执行、高风险金额确认后执行、CRITICAL 硬拦截、回读验证、定稿 docx（无修订痕迹）/留痕 docx（w:ins=2 w:del=2）/会议纪要 md 三份导出全部正确。冒烟脚本 `server/smoke_test.py` 可复用。
+- **启动方式**：`启动Python评审服务-真实Word.bat`（core agent 模式 + word-agent 两个窗口）、`启动Python评审服务-演示模式.bat`（mock，无需 Word）。`server/package.json` 的 `npm run dev` 仅供预览器拉起 mock 模式。
+- **遗留**：持续语音真实会议全流程未验证（浏览器 Web Speech 链路已就绪）；大文档（60+ 页）分段加载未实现（当前仍全文推送 doc 面板）；Redis 实际部署未测（降级文件模式已测）；CRITICAL 硬拦截 vs 逐字确认的策略分歧仍待用户决定。
+
+**小模型语义规范化层（2026-12-08，用户反馈驱动）**：
+
+- 背景：用户实测发现语音输入有停顿/口头禅/含糊，规则分类器字面匹配失真。新增 `server/app/core/llm_classifier.py`：ASR 原文 → 小模型（OpenAI 兼容端点）→ 标准化意图结构（type/normalized_text/operation/old_text/new_text/target/confidence）→ 原有议题/守卫/执行管线。
+- 设计要点：LLM 只做理解与标准化，风险判定仍由守卫硬规则把关；失败/超时/非法 JSON 自动回退规则分类；连续失败 3 次熔断 60 秒；`old_text` 必须从文档摘录原样摘取（防编造），模型没把握给 null 时回退引号模式解析标准化文本。
+- 接线：`ClassifiedUtterance` 新增 normalized_text/structured_suggestion/engine；coordinator `_parse_suggestion` 优先用结构化意图；审计与分类 feed 带引擎标签与标准化文本；前端标题栏显示当前语义引擎（🧠 小模型 / 📏 规则）。
+- 配置：`--llm-endpoint`（默认 `http://localhost:11434/v1`）/`--llm-model`（默认 `qwen2.5:3b`）/`--llm-api-key`/`--llm-disable`，对应环境变量 LLM_ENDPOINT 等。可用任意 OpenAI 兼容端点（Ollama/LM Studio/vLLM/云端）。
+- 本机尚无 Ollama：`安装本地语义模型.bat` 一键安装 Ollama + qwen2.5:3b。未安装时服务自动回退规则分类，不影响使用。
+- 测试：新增 9 个用例（噪声结构化、口头禅清洗、JSON 容错、回退、熔断、协调器集成、假 HTTP 端点全链路），总计 **79 个测试全绿**。真实 Ollama 模型上的识别质量尚未实测。
+
+## 10. 新会话首要任务
+
+1. 阅读本文件和 `specs/04-python-refactor-architecture.md`。
+2. 检查项目当前文件与 Git 状态，确认是否有用户新改动。
+3. P1–P5 已全部完成（70 测试全绿 + 真实 Word 冒烟通过）。后续优先级：
+   - 收集用户对 Python 版的实测反馈（用户正在试用）。
+   - 大文档支持：文档结构缓存、分段加载、语音条款引用定位（第 4 节约束尚未实现）。
+   - 持续语音整场会议实测（Edge Web Speech 链路已就绪未实测）。
+   - 装好 Ollama 后实测小模型语义规范化质量（提示词在 llm_classifier.py SYSTEM_PROMPT，可按实测问题迭代）。
+   - Redis 实际部署与崩溃恢复演练。
+   - CRITICAL 策略分歧（硬拦截 vs 逐字确认）待用户决定后再动。
+4. 保持现有安全策略，遇到 CRITICAL 行为分歧时先说明并让用户决定。

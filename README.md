@@ -70,6 +70,28 @@ npm test        # 63 tests
 npm run build   # TypeScript → dist/
 ```
 
+## 实际使用（交互界面）
+
+```bash
+npm run dev     # 启动 Web 交互界面（默认 http://localhost:7100）
+```
+
+或直接双击根目录的 `启动交互界面.bat`。
+
+界面功能：三栏布局（实时 Word 文档预览 / 会议发言流 / 议题与决议面板），支持
+麦克风语音输入（浏览器支持时用 Web Speech API，否则自动回退到 Windows 系统语音识别）、
+TTS 朗读与打断、守卫确认弹窗。
+修改直接写入真实 .docx 并开启修订痕迹，Word 窗口中可看到每一处改动。
+
+其他模式：
+
+```bash
+npm run demo:scenario   # 剧本演示：自动跑完 6 个场景（LOW/MEDIUM/HIGH/CRITICAL/冲突裁决/朗读）
+npm run demo            # 命令行交互模式（不依赖 Word，用 txt 文件）
+```
+
+自定义被评审的 Word 文档：`node demo/web-server.mjs --doc "D:\path\to\文件.docx"`
+
 ## 技术栈
 
 - **运行时**: Node.js ≥ 18, TypeScript 5.5

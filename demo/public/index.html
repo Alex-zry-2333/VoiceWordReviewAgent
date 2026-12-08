@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VoiceWordReviewAgent · 评审会交互界面</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; background: #0f1117; color: #e6e8ee; height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: #171a23; border-bottom: 1px solid #2a2e3c; }
+  header h1 { font-size: 16px; font-weight: 600; }
+  header .badge { font-size: 12px; color: #8a90a3; }
+  header .spacer { flex: 1; }
+  button { background: #2d3345; color: #e6e8ee; border: 1px solid #3a4157; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-size: 13px; }
+  button:hover { background: #3a4157; }
+  button.primary { background: #3b6fe0; border-color: #3b6fe0; }
+  button.primary:hover { background: #2f5dc4; }
+  button.danger { background: #7a2e2e; border-color: #7a2e2e; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 1px; background: #2a2e3c; overflow: hidden; }
+  .pane { background: #0f1117; display: flex; flex-direction: column; overflow: hidden; }
+  .pane h2 { font-size: 13px; color: #8a90a3; padding: 10px 14px; border-bottom: 1px solid #1e222e; font-weight: 600; }
+  .pane .body { flex: 1; overflow-y: auto; padding: 12px 14px; }
+  #docText { white-space: pre-wrap; font-size: 14px; line-height: 1.9; font-family: "SimSun", serif; }
+  .msg { margin-bottom: 10px; padding: 8px 12px; border-radius: 8px; font-size: 13.5px; line-height: 1.6; max-width: 92%; }
+  .msg .who { font-size: 11.5px; color: #8a90a3; margin-bottom: 3px; }
+  .msg.utterance { background: #1d2634; }
+  .msg.classify { background: transparent; border: 1px dashed #2a2e3c; color: #8a90a3; font-size: 12px; padding: 4px 10px; }
+  .msg.proposal { background: #1d3325; border-left: 3px solid #3f9d5f; }
+  .msg.decision { background: #16303e; border-left: 3px solid #3b9fe0; }
+  .msg.awaiting { background: #3a3117; border-left: 3px solid #d9a514; }
+  .msg.ok { background: #16352a; border-left: 3px solid #2fbf71; }
+  .msg.error { background: #3d1d1d; border-left: 3px solid #e05252; }
+  .msg.objection { background: #3d2517; border-left: 3px solid #e07a3b; }
+  .inputbar { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #1e222e; background: #12141c; }
+  .inputbar select { background: #1d2634; color: #e6e8ee; border: 1px solid #3a4157; border-radius: 6px; padding: 6px; font-size: 13px; }
+  .inputbar input { flex: 1; background: #1d2634; color: #e6e8ee; border: 1px solid #3a4157; border-radius: 6px; padding: 8px 12px; font-size: 14px; outline: none; }
+  .inputbar input:focus { border-color: #3b6fe0; }
+  #micBtn.recording { background: #e05252; border-color: #e05252; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: 0.6; } }
+  .topic, .decision-card { background: #171a23; border: 1px solid #2a2e3c; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 13px; }
+  .topic .status, .decision-card .status { font-size: 11px; color: #8a90a3; }
+  .decision-card button { margin-top: 6px; font-size: 12px; padding: 4px 10px; }
+  .section-title { font-size: 12px; color: #5a6178; margin: 14px 0 6px; }
+  .section-title:first-child { margin-top: 0; }
+  #confirmModal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 10; align-items: center; justify-content: center; }
+  #confirmModal.show { display: flex; }
+  #confirmModal .box { background: #1d212e; border: 1px solid #d9a514; border-radius: 10px; padding: 20px 24px; max-width: 480px; }
+  #confirmModal h3 { color: #d9a514; font-size: 15px; margin-bottom: 10px; }
+  #confirmModal .diff { background: #12141c; border-radius: 6px; padding: 10px 14px; margin: 10px 0; font-size: 14px; line-height: 1.8; }
+  #confirmModal .old { color: #e05252; text-decoration: line-through; }
+  #confirmModal .new { color: #2fbf71; }
+  #confirmModal .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
+  .hint { font-size: 12px; color: #5a6178; padding: 8px 14px; border-top: 1px solid #1e222e; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎙️ VoiceWordReviewAgent</h1>
+  <span class="badge">实时会议感知 · 语音修改 Word</span>
+  <span class="spacer"></span>
+  <label style="font-size:13px;color:#b8bdd0;display:flex;align-items:center;gap:6px;cursor:pointer">
+    <input type="checkbox" id="directMode" checked> 直接执行模式
+  </label>
+  <button onclick="resetDoc()">重置文档</button>
+  <button class="danger" onclick="endMeeting()">结束会议</button>
+</header>
+<main>
+  <div class="pane">
+    <h2>📄 Word 文档（实时）</h2>
+    <div class="body"><div id="docText">加载中…</div></div>
+    <div class="hint">修改直接写入真实 .docx（已开启修订痕迹），Word 窗口中可查看</div>
+  </div>
+  <div class="pane">
+    <h2>💬 会议发言</h2>
+    <div class="body" id="feed"></div>
+    <div class="inputbar">
+      <select id="speaker">
+        <option>专家A</option><option>专家B</option><option>组长</option><option>秘书</option>
+      </select>
+      <input id="textInput" placeholder='输入发言，如：把"升级改造"改成"提质升级"' autocomplete="off">
+      <button id="micBtn" title="语音输入（Chrome/Edge）">🎤</button>
+      <button class="primary" onclick="sendUtterance()">发送</button>
+    </div>
+    <div class="hint">试试：把"99.9%"改成"99.95%" ｜ 把"120万元"改成"150万元" ｜ 念一遍 ｜ 等一下 ｜ 不行，工期太短 ｜ 就按六个月为准</div>
+  </div>
+  <div class="pane">
+    <h2>📋 议题与决议</h2>
+    <div class="body">
+      <div class="section-title">议题</div>
+      <div id="topics"><span style="color:#5a6178;font-size:12px">暂无</span></div>
+      <div class="section-title">决议</div>
+      <div id="decisions"><span style="color:#5a6178;font-size:12px">暂无</span></div>
+    </div>
+  </div>
+</main>
+
+<div id="confirmModal">
+  <div class="box">
+    <h3>⚠️ 编辑守卫要求人工确认</h3>
+    <div id="confirmReason" style="font-size:13px;color:#b8bdd0"></div>
+    <div class="diff">
+      <div class="old" id="confirmOld"></div>
+      <div style="color:#5a6178;font-size:12px">↓ 改为</div>
+      <div class="new" id="confirmNew"></div>
+    </div>
+    <div class="actions">
+      <button onclick="answerConfirm(false)">拒绝</button>
+      <button class="primary" onclick="answerConfirm(true)">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const feed = document.getElementById('feed');
+const docText = document.getElementById('docText');
+const topicsBox = document.getElementById('topics');
+const decisionsBox = document.getElementById('decisions');
+let currentCid = null;
+
+// ── SSE 事件流 ──
+const es = new EventSource('/api/events');
+es.onmessage = (ev) => {
+  const msg = JSON.parse(ev.data);
+  if (msg.type === 'feed') addFeed(msg.item);
+  else if (msg.type === 'doc') docText.textContent = msg.text;
+  else if (msg.type === 'state') renderState(msg);
+  else if (msg.type === 'confirm') showConfirm(msg);
+  else if (msg.type === 'tts') handleTts(msg);
+  else if (msg.type === 'asr') {
+    // 持续聆听识别到一句 → 自动以当前发言人身份发送
+    document.getElementById('textInput').value = msg.text;
+    sendUtterance();
+  }
+  else if (msg.type === 'listen') syncMicButton(msg.active);
+};
+
+// ── 初始加载：拉取当前文档和议题/决议快照 ──
+(async () => {
+  try {
+    const doc = await (await fetch('/api/doc')).json();
+    if (doc.text) docText.textContent = doc.text;
+    else docText.textContent = '文档加载失败: ' + (doc.error || '未知错误');
+    const st = await (await fetch('/api/state')).json();
+    renderState(st);
+  } catch (e) {
+    docText.textContent = '文档加载失败: ' + e;
+  }
+})();
+
+function addFeed(item) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + item.kind;
+  div.innerHTML = `<div class="who">${item.who} · ${item.time}</div>${escapeHtml(item.text)}`;
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function renderState(s) {
+  topicsBox.innerHTML = s.topics.length ? '' : '<span style="color:#5a6178;font-size:12px">暂无</span>';
+  for (const t of s.topics) {
+    topicsBox.innerHTML += `<div class="topic"><div>${escapeHtml(t.title)}</div><div class="status">${t.id} · ${t.status}${t.objections ? ' · 异议×' + t.objections : ''}</div></div>`;
+  }
+  decisionsBox.innerHTML = s.decisions.length ? '' : '<span style="color:#5a6178;font-size:12px">暂无</span>';
+  for (const d of s.decisions) {
+    const btn = (d.status === 'pending' || d.status === 'PENDING')
+      ? `<button class="primary" onclick="executeDecision('${d.id}')">执行</button>` : '';
+    decisionsBox.innerHTML += `<div class="decision-card"><div>"${escapeHtml(d.oldText)}" → "${escapeHtml(d.newText)}"</div><div class="status">${d.id} · ${d.status} · 高风险:${d.isHighRisk ? '是' : '否'}</div>${btn}</div>`;
+  }
+}
+
+// ── 发言 ──
+async function sendUtterance() {
+  const input = document.getElementById('textInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  await fetch('/api/utterance', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ speaker: document.getElementById('speaker').value, text }),
+  });
+}
+document.getElementById('textInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendUtterance(); });
+
+// ── 决议执行 ──
+async function executeDecision(id) {
+  await fetch('/api/execute', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decisionId: id }),
+  });
+}
+
+// ── 守卫确认弹窗 ──
+function showConfirm(msg) {
+  currentCid = msg.cid;
+  document.getElementById('confirmReason').textContent = msg.reason;
+  document.getElementById('confirmOld').textContent = msg.oldText;
+  document.getElementById('confirmNew').textContent = msg.newText;
+  document.getElementById('confirmModal').classList.add('show');
+}
+async function answerConfirm(yes) {
+  document.getElementById('confirmModal').classList.remove('show');
+  await fetch('/api/confirm', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cid: currentCid, yes }),
+  });
+}
+
+// ── 浏览器 TTS ──
+function handleTts(msg) {
+  if (msg.action === 'speak') {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(msg.text);
+    u.lang = 'zh-CN';
+    u.onend = () => fetch('/api/tts-done', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: msg.id }),
+    });
+    speechSynthesis.speak(u);
+  } else {
+    speechSynthesis.cancel();
+  }
+}
+
+// ── 持续聆听（整场会议）：Windows 服务器端语音识别 ──
+const micBtn = document.getElementById('micBtn');
+let listening = false;
+micBtn.onclick = async () => {
+  const target = !listening;
+  const resp = await fetch('/api/listen', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ active: target }),
+  });
+  const data = await resp.json();
+  syncMicButton(!!data.active);
+};
+function syncMicButton(active) {
+  listening = active;
+  micBtn.classList.toggle('recording', active);
+  micBtn.textContent = active ? '⏹' : '🎤';
+  micBtn.title = active ? '正在持续聆听…点击停止' : '开始持续聆听（整场会议自动记录）';
+  document.getElementById('textInput').placeholder = active
+    ? '正在聆听，识别到发言会自动发送…'
+    : '输入发言，如：把"升级改造"改成"提质升级"';
+}
+
+// ── 直接执行模式开关 ──
+const directModeBox = document.getElementById('directMode');
+directModeBox.onchange = async () => {
+  await fetch('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ directMode: directModeBox.checked }),
+  });
+};
+
+// ── 会议控制 ──
+async function endMeeting() {
+  await fetch('/api/end', { method: 'POST' });
+}
+async function resetDoc() {
+  await fetch('/api/reset', { method: 'POST' });
+}
+</script>
+</body>
+</html>

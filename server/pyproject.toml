@@ -1,0 +1,20 @@
+[project]
+name = "vwr-core"
+version = "0.2.0"
+description = "VoiceWordReviewAgent — Python core (P1: meeting core migrated from TypeScript)"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
