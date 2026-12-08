@@ -107,6 +107,19 @@ class MeetingRuntime:
         self.reader = DocumentReader(provider, ReaderConfig(paragraph_pause_ms=400, sync_word_view=False))
         self.tts_engine = RemoteTtsEngine(self.broadcast)
         self.reader.set_tts_engine(self.tts_engine)
+        self.reader.on("stateChanged", lambda _state: self._schedule_broadcast(self._read_message()))
+        self.reader.on("progress", lambda _pos: self._schedule_broadcast(self._read_message()))
+
+        # 发言人表（实例属性，可经 /api/speakers 注册）与会中设置
+        self.speakers: dict[str, dict[str, Any]] = {k: dict(v) for k, v in SPEAKERS.items()}
+        self.paused = False
+        self.settings: dict[str, Any] = {
+            "ttsRate": 1.0,
+            "ttsVolume": 80,
+            "interruptSensitivity": "mid",
+            "confidenceThreshold": 0.7,
+        }
+        self._last_export: dict[str, Any] | None = None
 
         config = MeetingConfig(edit_mode=edit_mode)  # type: ignore[arg-type]
 
@@ -161,12 +174,43 @@ class MeetingRuntime:
             }
         )
 
+    def _schedule_broadcast(self, message: dict[str, Any]) -> None:
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(self.broadcast(message))
+        except RuntimeError:
+            pass
+
+    def _read_message(self) -> dict[str, Any]:
+        pos = self.reader.get_position()
+        return {
+            "type": "read",
+            "state": self.reader.get_state().value,
+            "paragraphIndex": pos.paragraph_index,
+            "overallProgress": round(pos.overall_progress, 4),
+            "paragraphCount": len(self.reader._paragraphs),
+        }
+
+    def _session_started_at(self) -> str | None:
+        session = self.coordinator.get_session()
+        return session.started_at if session else None
+
     def state_snapshot(self) -> dict[str, Any]:
         return {
             "type": "state",
             "mode": self.mode,
+            "title": self.meeting_title,
+            "startedAt": self._session_started_at(),
+            "paused": self.paused,
             "classifier": getattr(self.coordinator._classifier, "engine_name", "rule"),
             "agentConnected": self.agent_transport.connected if self.agent_transport else None,
+            "reader": {
+                "state": self.reader.get_state().value,
+                "paragraphIndex": self.reader.get_position().paragraph_index,
+                "paragraphCount": len(self.reader._paragraphs),
+            },
+            "settings": self.settings_snapshot(),
             "topics": [
                 {
                     "id": t.id,
@@ -269,6 +313,7 @@ class MeetingRuntime:
         else:
             result["docxNote"] = "word-agent 未在线，仅导出会议纪要"
         await self.feed_item("ok", "系统", f"会议纪要已导出：{minutes_path}")
+        self._last_export = result
         return result
 
     async def reset_document(self) -> None:
@@ -313,14 +358,29 @@ class MeetingRuntime:
         text = text.strip()
         if not text:
             return
-        # TTS 播放期间丢弃 ASR 结果，防止回声自触发（合成发言不受限）
-        if not synthetic and self.tts_engine.speaking:
-            await self.feed_item("classify", "系统", "TTS 播放中，发言已丢弃（防回声）")
+        # 暂停监听期间发言不进入处理流程（设计稿：暂停监听状态）
+        if self.paused and not synthetic:
+            await self.feed_item("classify", "系统", "监听已暂停，发言未处理")
             return
+        # TTS 播放期间的处理（合成发言不受限）
+        if not synthetic and self.tts_engine.speaking:
+            if self.reader.get_state().value == "reading":
+                # 设计稿：朗读被语音打断 —— 暂停朗读并记住断点，发言照常进入处理流程
+                self.reader.pause()
+                await self._safe_push_read()
+                pos = self.reader.get_position()
+                await self.feed_item(
+                    "decision", "系统",
+                    f"朗读被发言打断，断点：第 {pos.paragraph_index + 1} 段（可恢复）",
+                )
+            else:
+                # 非朗读场景的 TTS 播放期间丢弃 ASR 结果，防止回声自触发
+                await self.feed_item("classify", "系统", "TTS 播放中，发言已丢弃（防回声）")
+                return
 
-        if not synthetic:
-            await self.feed_item("utterance", speaker, text)
         utterance = self.make_utterance(speaker, text)
+        if not synthetic:
+            await self.feed_item("utterance", speaker, text, {"confidence": utterance.confidence})
         await self.store.append_utterance(utterance)
         await self.coordinator.process_utterance(utterance)
 
@@ -362,6 +422,439 @@ class MeetingRuntime:
         return True
 
     # ========================================================================
+    # 会议状态 / 暂停监听（设计稿：顶栏 暂停监听）
+    # ========================================================================
+
+    def meeting_info(self) -> dict[str, Any]:
+        session = self.coordinator.get_session()
+        return {
+            "status": self.coordinator.get_status().value,
+            "title": self.meeting_title,
+            "startedAt": session.started_at if session else None,
+            "mode": self.mode,
+            "docPath": self.document_path or "(mock)",
+            "paused": self.paused,
+        }
+
+    async def pause_listening(self) -> None:
+        if not self.paused:
+            self.paused = True
+            await self.feed_item("decision", "系统", "监听已暂停，恢复前发言不会被处理")
+            await self.push_state()
+
+    async def resume_listening(self) -> None:
+        if self.paused:
+            self.paused = False
+            await self.feed_item("decision", "系统", "监听已恢复")
+            await self.push_state()
+
+    # ========================================================================
+    # 环境检查（设计稿：会前准备 · 环境检查 / 异常状态页）
+    # ========================================================================
+
+    async def env_check(self) -> dict[str, Any]:
+        classifier = self.coordinator._classifier
+        engine = str(getattr(classifier, "engine_name", "rule"))
+        doc_ok, doc_err = True, None
+        try:
+            await self.adapter.get_text()
+        except Exception as error:  # noqa: BLE001
+            doc_ok, doc_err = False, str(error)
+        return {
+            "mic": "client",   # 麦克风/ASR/TTS 能力由浏览器自测
+            "asr": "client",
+            "tts": "client",
+            "ai": {"engine": engine, "ok": True, "degraded": not engine.startswith("llm")},
+            "agent": {
+                "mode": self.mode,
+                "connected": self.agent_transport.connected if self.agent_transport else None,
+            },
+            "doc": {"ok": doc_ok, "error": doc_err},
+        }
+
+    async def reprobe_llm(self) -> dict[str, Any]:
+        """重试连接 AI 服务（设计稿：异常状态 · 重试连接 AI 服务）。"""
+        classifier = self.coordinator._classifier
+        probe = getattr(classifier, "probe", None)
+        if probe:
+            try:
+                await probe()
+            except Exception as error:  # noqa: BLE001
+                logger.warning("AI 服务重连失败: %s", error)
+        engine = str(getattr(classifier, "engine_name", "rule"))
+        await self.push_state()
+        return {"engine": engine, "degraded": not engine.startswith("llm")}
+
+    # ========================================================================
+    # 参会人注册（设计稿：会前准备 · 参会人与角色）
+    # ========================================================================
+
+    def list_speakers(self) -> list[dict[str, Any]]:
+        session = self.coordinator.get_session()
+        counts: dict[str, int] = {}
+        if session:
+            counts = {sid: sp.utterance_count for sid, sp in session.speakers.items()}
+        return [
+            {
+                "id": sp["id"],
+                "name": name,
+                "role": sp["role"].value,
+                "utteranceCount": counts.get(sp["id"], 0),
+            }
+            for name, sp in self.speakers.items()
+        ]
+
+    async def add_speaker(self, name: str, role: str) -> list[dict[str, Any]]:
+        name = name.strip()
+        if not name:
+            raise ValueError("name 不能为空")
+        try:
+            speaker_role = SpeakerRole(role)
+        except ValueError:
+            speaker_role = SpeakerRole.EXPERT
+        if name not in self.speakers:
+            self.speakers[name] = {"id": f"sp-{name}", "role": speaker_role}
+        else:
+            self.speakers[name]["role"] = speaker_role
+        await self.push_state()
+        return self.list_speakers()
+
+    # ========================================================================
+    # 议题详情与失败处理（设计稿：议题详情抽屉 / 执行失败）
+    # ========================================================================
+
+    def topic_detail(self, topic_id: str) -> dict[str, Any] | None:
+        tm = self.coordinator.get_topic_manager()
+        topic = tm.get_topic(topic_id)
+        if not topic:
+            return None
+        pm = self.coordinator.get_proposal_manager()
+        proposals = []
+        for pid in [*topic.proposal_history, topic.active_proposal_id]:
+            if not pid:
+                continue
+            proposal = pm.get(pid)
+            if proposal and all(p.id != proposal.id for p in proposals):
+                proposals.append(proposal)
+
+        # 共识依据：议题发言链 + 分类结果
+        history = {u.id: u for u in self.coordinator._utterance_history}
+        classified: dict[str, Any] = {}
+        audit_log = self.coordinator.get_audit_log()
+        for e in audit_log:
+            if e.event_type.value == "utterance.classified" and e.related_id:
+                classified[e.related_id] = e.payload.get("classifiedType")
+        consensus = []
+        for uid in topic.utterance_chain:
+            u = history.get(uid)
+            if not u:
+                continue
+            consensus.append({
+                "speaker": u.speaker_name or u.speaker_id,
+                "role": u.speaker_role.value,
+                "type": classified.get(uid) or u.type.value,
+                "time": u.timestamp[11:19] if len(u.timestamp) >= 19 else u.timestamp,
+                "text": u.text,
+            })
+
+        decision = topic.decision
+        detail: dict[str, Any] = {
+            "topic": {
+                "id": topic.id,
+                "title": topic.title,
+                "status": topic.status.value,
+                "objections": [
+                    {"raisedBy": o.raised_by, "reason": o.reason, "resolved": o.resolved}
+                    for o in topic.objections
+                ],
+                "createdAt": topic.created_at,
+            },
+            "proposals": [
+                {
+                    "id": p.id,
+                    "operation": p.operation.value,
+                    "oldText": p.old_text,
+                    "newText": p.new_text,
+                    "proposedBy": p.proposed_by,
+                    "status": p.status.value,
+                    "riskLevel": p.risk_level.value,
+                    "supporters": p.supporters,
+                }
+                for p in proposals
+            ],
+            "consensus": consensus,
+            "decision": None,
+            "progress": [],
+        }
+        if decision:
+            result = decision.execution_result
+            detail["decision"] = {
+                "id": decision.id,
+                "status": decision.execution_status.value,
+                "isHighRisk": decision.is_high_risk,
+                "oldText": decision.operation.old_text,
+                "newText": decision.operation.new_text or "(删除)",
+                "confirmedBy": decision.confirmed_by,
+                "confirmedAt": decision.confirmed_at,
+                "executedAt": decision.executed_at,
+                "verifiedAt": decision.verified_at,
+                "error": result.error if result else None,
+                "actualOldText": result.actual_old_text if result else None,
+                "actualNewText": result.actual_new_text if result else None,
+            }
+            detail["progress"] = self._decision_progress(decision, audit_log)
+        return detail
+
+    @staticmethod
+    def _decision_progress(decision: Any, audit_log: list[Any]) -> list[dict[str, Any]]:
+        """按「前置校验 → 人工确认 → Word 执行 → 回读验证」推导执行进度。"""
+        events = [e for e in audit_log if e.related_id == decision.id]
+        times = {}
+        for e in events:
+            times.setdefault(e.event_type.value, e.timestamp)
+
+        status = decision.execution_status.value
+        steps: list[dict[str, Any]] = []
+
+        guard_failed = "guard.failed" in times
+        guard_state = (
+            "failed" if guard_failed
+            else "done" if status not in ("pending", "guard_checking")
+            else "current" if status == "guard_checking"
+            else "pending"
+        )
+        steps.append({
+            "key": "guard", "label": "前置校验：目标文本存在且唯一",
+            "status": guard_state, "time": times.get("guard.failed") or times.get("guard.confirm_requested"),
+        })
+
+        needs_confirm = decision.is_high_risk or "guard.confirm_requested" in times
+        confirm_state = (
+            "done" if status in ("executing", "verifying", "completed") or decision.executed_at
+            else "current" if status == "awaiting_confirm"
+            else "failed" if status == "revoked"
+            else "pending"
+        )
+        if not needs_confirm and confirm_state == "pending":
+            confirm_state = "done"  # 无需人工确认
+        steps.append({
+            "key": "confirm", "label": "人工确认" if needs_confirm else "人工确认（低风险，免确认）",
+            "status": confirm_state, "time": times.get("guard.confirm_requested"),
+        })
+
+        exec_state = (
+            "done" if status in ("verifying", "completed") or decision.executed_at
+            else "failed" if status == "failed"
+            else "current" if status == "executing"
+            else "pending"
+        )
+        steps.append({
+            "key": "execute", "label": "Word 执行：写入并保留格式",
+            "status": exec_state, "time": decision.executed_at or times.get("edit.failed"),
+        })
+
+        verify_state = (
+            "done" if decision.verified_at
+            else "failed" if status == "failed"
+            else "current" if status == "verifying"
+            else "pending"
+        )
+        steps.append({
+            "key": "verify", "label": "回读验证：比对执行后内容与预期",
+            "status": verify_state, "time": decision.verified_at,
+        })
+        return steps
+
+    async def reopen_topic(self, topic_id: str) -> bool:
+        """退回讨论（设计稿：失败处理 · 退回讨论，等待重新决议）。"""
+        from .core.models import AuditEvent, AuditEventType, ExecutionStatus, TopicStatus
+
+        tm = self.coordinator.get_topic_manager()
+        topic = tm.get_topic(topic_id)
+        if not topic:
+            return False
+        old_status = topic.status.value
+        topic.status = TopicStatus.DISCUSSING
+        topic.updated_at = now_iso()
+        if topic.decision and topic.decision.execution_status not in (
+            ExecutionStatus.COMPLETED, ExecutionStatus.REVOKED,
+        ):
+            topic.decision.execution_status = ExecutionStatus.REVOKED
+            self._save_decision_later(topic.decision.id)
+        self.coordinator._add_audit(AuditEvent(
+            event_type=AuditEventType.TOPIC_STATE_CHANGED,
+            related_id=topic.id,
+            payload={"from": old_status, "to": "DISCUSSING",
+                     "title": topic.title, "trigger": "reopen_by_human"},
+            actor="human",
+        ))
+        await self.feed_item("decision", "系统", f"议题「{topic.title}」已退回讨论，等待重新决议")
+        self._save_topic_later(topic.id)
+        await self.push_state()
+        return True
+
+    async def retry_decision(self, decision_id: str) -> dict[str, Any]:
+        """以当前文档内容重新定位并执行（设计稿：失败处理 · 重新定位目标）。"""
+        from .core.models import ExecutionStatus
+
+        dm = self.coordinator.get_decision_manager()
+        decision = dm.get_decision(decision_id)
+        if not decision:
+            return {"ok": False, "error": "决议不存在"}
+        decision.execution_status = ExecutionStatus.PENDING
+        decision.execution_result = None
+        await self.feed_item("decision", "系统", f"决议 {decision_id} 以当前文档内容重新定位，重新执行…")
+        result = await self.coordinator.execute_decision(decision_id)
+        await self.push_state()
+        return {"ok": result.success, "verified": result.verified, "error": result.error}
+
+    async def mark_decision_done(self, decision_id: str) -> bool:
+        """已在 Word 中手动修改，标记为完成（设计稿：失败处理 · 标记完成）。"""
+        from .core.models import AuditEvent, AuditEventType, ExecutionStatus, TopicStatus
+
+        dm = self.coordinator.get_decision_manager()
+        decision = dm.get_decision(decision_id)
+        if not decision:
+            return False
+        decision.execution_status = ExecutionStatus.COMPLETED
+        decision.executed_at = now_iso()
+        decision.verified_at = None
+        self.coordinator._add_audit(AuditEvent(
+            event_type=AuditEventType.EDIT_EXECUTED,
+            related_id=decision.id,
+            payload={"manualCompleted": True, "note": "用户声明已在 Word 中手动修改"},
+            actor="human",
+        ))
+        tm = self.coordinator.get_topic_manager()
+        topic = tm.get_topic(decision.topic_id)
+        if topic:
+            topic.status = TopicStatus.APPLIED
+            topic.updated_at = now_iso()
+            self._save_topic_later(topic.id)
+        self._save_decision_later(decision.id)
+        await self.feed_item("ok", "系统", f"决议 {decision_id} 已标记为手动完成")
+        await self.push_doc()
+        await self.push_state()
+        return True
+
+    # ========================================================================
+    # 朗读控制（设计稿：朗读栏 / 朗读被语音打断 · 断点恢复）
+    # ========================================================================
+
+    def reader_info(self) -> dict[str, Any]:
+        return self._read_message() | {"paragraphs": len(self.reader._paragraphs)}
+
+    def _run_reader_task(self, coro: Any, label: str) -> None:
+        async def _run() -> None:
+            try:
+                await coro
+            except Exception as error:  # noqa: BLE001
+                await self.feed_item("error", "系统", f"{label}失败：{error}")
+                await self._safe_push_read()
+
+        asyncio.get_event_loop().create_task(_run())
+
+    async def _safe_push_read(self) -> None:
+        await self.broadcast(self._read_message())
+
+    async def start_reading(self, from_paragraph: int | None = None) -> None:
+        state = self.reader.get_state().value
+        if state == "reading":
+            self.reader.stop()
+        self._run_reader_task(self.reader.start(from_paragraph), "开始朗读")
+        await self.feed_item("decision", "系统", "开始朗读文档" + ("" if not from_paragraph else f"（从第 {from_paragraph + 1} 段）"))
+
+    async def pause_reading(self) -> None:
+        self.reader.pause()
+        await self._safe_push_read()
+
+    async def resume_reading(self) -> None:
+        """从断点恢复朗读（设计稿：已记住断点位置，从断点恢复）。"""
+        pos = self.reader.get_position()
+        if self.reader.get_state().value in ("paused", "interrupted", "stopped"):
+            self._run_reader_task(self.reader.resume_from(pos.paragraph_index), "恢复朗读")
+            await self.feed_item("decision", "系统", f"从断点恢复朗读（第 {pos.paragraph_index + 1} 段）")
+        else:
+            await self.start_reading(None)
+
+    async def stop_reading(self) -> None:
+        """放弃朗读。"""
+        self.reader.stop()
+        await self.feed_item("decision", "系统", "已放弃朗读")
+        await self._safe_push_read()
+
+    # ========================================================================
+    # 会中设置（设计稿：设置页）
+    # ========================================================================
+
+    def settings_snapshot(self) -> dict[str, Any]:
+        return {
+            "title": self.meeting_title,
+            "directMode": self.direct_mode,
+            "mode": self.mode,
+            **self.settings,
+        }
+
+    async def apply_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        if "title" in patch and str(patch["title"]).strip():
+            self.meeting_title = str(patch["title"]).strip()
+        if isinstance(patch.get("directMode"), bool):
+            self.direct_mode = patch["directMode"]
+        if isinstance(patch.get("ttsRate"), (int, float)):
+            self.settings["ttsRate"] = max(0.5, min(2.0, float(patch["ttsRate"])))
+        if isinstance(patch.get("ttsVolume"), (int, float)):
+            self.settings["ttsVolume"] = max(0, min(100, int(patch["ttsVolume"])))
+        if patch.get("interruptSensitivity") in ("low", "mid", "high"):
+            self.settings["interruptSensitivity"] = patch["interruptSensitivity"]
+            self.reader._config.interruption_sensitivity = {
+                "low": 0.3, "mid": 0.55, "high": 0.8,
+            }[patch["interruptSensitivity"]]
+        if isinstance(patch.get("confidenceThreshold"), (int, float)):
+            threshold = max(0.0, min(1.0, float(patch["confidenceThreshold"])))
+            self.settings["confidenceThreshold"] = threshold
+            self.coordinator._config.confidence_threshold = threshold
+        snapshot = self.settings_snapshot()
+        await self.broadcast({"type": "settings", "settings": snapshot})
+        await self.push_state()
+        return snapshot
+
+    # ========================================================================
+    # 导出页数据（设计稿：结束会议与导出）
+    # ========================================================================
+
+    def export_summary(self) -> dict[str, Any]:
+        session = self.coordinator.get_session()
+        topics = self.coordinator.get_topics()
+        decisions = self.coordinator.get_decisions()
+        pending = []
+        for t in topics:
+            if t.status.value == "FAILED":
+                error = t.decision.execution_result.error if t.decision and t.decision.execution_result else "执行失败"
+                pending.append({"id": t.id, "title": t.title, "reason": f"执行失败：{error}"})
+            elif t.status.value == "CONFLICTED":
+                pending.append({"id": t.id, "title": t.title, "reason": "存在分歧，等待组长裁决"})
+        return {
+            "title": self.meeting_title,
+            "startedAt": session.started_at if session else None,
+            "endedAt": session.ended_at if session else None,
+            "stats": {
+                "utterances": self.coordinator.utterance_count,
+                "topics": len(topics),
+                "applied": session.applied_edits_count if session else 0,
+                "revoked": len([d for d in decisions if d.execution_status.value == "revoked"]),
+                "failed": len([d for d in decisions if d.execution_status.value == "failed"]),
+            },
+            "pending": pending,
+            "files": self._last_export,
+        }
+
+    def audit_entries(self) -> list[dict[str, Any]]:
+        return [
+            e.model_dump(mode="json", by_alias=True)
+            for e in self.coordinator.get_audit_log()
+        ]
+
+    # ========================================================================
     # 事件接线
     # ========================================================================
 
@@ -375,6 +868,7 @@ class MeetingRuntime:
                     "proposal",
                     "系统",
                     f"新议题「{topic.title}」：{suggestion['old_text']} → {suggestion.get('new_text') or '(删除)'}",
+                    {"topicId": topic.id},
                 )
             )
             self._save_topic_later(topic.id)
@@ -386,6 +880,7 @@ class MeetingRuntime:
                     "decision",
                     "系统",
                     f"决议达成 {decision.id}（高风险:{'是' if decision.is_high_risk else '否'}）",
+                    {"topicId": decision.topic_id, "decisionId": decision.id},
                 )
             )
             self._save_decision_later(decision.id)
@@ -393,7 +888,12 @@ class MeetingRuntime:
         def on_awaiting(data: dict[str, Any]) -> None:
             decision = data["decision"]
             asyncio.get_event_loop().create_task(
-                self.feed_item("awaiting", "系统", f"决议 {decision.id} 待执行，请在右侧面板点击「执行」")
+                self.feed_item(
+                    "awaiting",
+                    "系统",
+                    f"决议 {decision.id} 待执行，请在右侧面板点击「执行」",
+                    {"topicId": decision.topic_id, "decisionId": decision.id},
+                )
             )
 
         def on_confirm(data: dict[str, Any]) -> None:
@@ -408,6 +908,8 @@ class MeetingRuntime:
                         "reason": reason,
                         "oldText": decision.operation.old_text,
                         "newText": decision.operation.new_text or "(删除)",
+                        "decisionId": decision.id,
+                        "topicId": decision.topic_id,
                     }
                 )
             )

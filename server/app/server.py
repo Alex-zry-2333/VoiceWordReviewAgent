@@ -16,6 +16,8 @@ import argparse
 import asyncio
 import logging
 import os
+import shutil
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -35,9 +37,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 
 STATIC_DIR = Path(__file__).parent.parent / "static"
 
-# ── 全局运行时（startup 时初始化）───────────────────────────────────────────
+# ── 全局运行时（startup 时初始化，运行时可经 /api/mode 热切换）─────────────
 runtime: MeetingRuntime | None = None
 AGENT_TOKEN = os.environ.get("AGENT_TOKEN", "")
+PROJECT_ROOT = Path(__file__).parent.parent.parent
+_word_agent_proc: subprocess.Popen | None = None
+_mode_lock = asyncio.Lock()
 
 
 def _load_sample_text() -> str:
@@ -53,10 +58,8 @@ def _load_sample_text() -> str:
     return SAMPLE_DOC
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global runtime
-    settings = app.state.settings
+async def _create_runtime(settings: dict, mode: str, doc: str, auto_start: bool = True) -> MeetingRuntime:
+    """按模式构建并启动一套运行时（含存储与语义分类器）。"""
     store = MeetingStore(redis_url=settings.get("redis_url"), fallback_dir=settings["output_dir"])
 
     # 语义引擎：默认启用小模型规范化，探测失败/连续失败自动回退规则分类
@@ -69,9 +72,9 @@ async def lifespan(app: FastAPI):
         )
         await classifier.probe()
 
-    runtime = MeetingRuntime(
-        mode=settings["mode"],
-        document_path=settings["doc"],
+    rt = MeetingRuntime(
+        mode=mode,
+        document_path=doc,
         meeting_title=settings["title"],
         store=store,
         output_dir=settings["output_dir"],
@@ -80,17 +83,67 @@ async def lifespan(app: FastAPI):
         sample_text=_load_sample_text(),
         classifier=classifier,
     )
-    if runtime.agent_transport:
-        runtime.agent_transport.set_queue_hooks(
+    if rt.agent_transport:
+        rt.agent_transport.set_queue_hooks(
             store.enqueue_agent_op, store.drain_agent_queue
         )
-    await runtime.start()
+    if auto_start:
+        await rt.start()
+    return rt
+
+
+def _default_agent_doc() -> str:
+    """真实 Word 模式的默认工作文档，不存在时从样例恢复。"""
+    doc = PROJECT_ROOT / "demo" / "实测-评审文档.docx"
+    if not doc.exists():
+        sample = PROJECT_ROOT / "demo" / "评审样例.docx"
+        if sample.exists():
+            shutil.copyfile(sample, doc)
+    return str(doc)
+
+
+def _ensure_word_agent(doc: str, port: int) -> None:
+    """后台静默拉起 word-agent（无控制台窗口，日志写入 logs/）。"""
+    global _word_agent_proc
+    if _word_agent_proc is not None and _word_agent_proc.poll() is None:
+        return
+    pythonw = PROJECT_ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    agent = PROJECT_ROOT / "word-agent" / "agent.py"
+    log_dir = PROJECT_ROOT / "logs"
+    log_dir.mkdir(exist_ok=True)
+    log_file = open(log_dir / "word-agent.log", "ab")  # noqa: SIM115
+    _word_agent_proc = subprocess.Popen(
+        [str(pythonw), str(agent),
+         "--server", f"ws://127.0.0.1:{port}/ws/word-agent", "--doc", doc],
+        cwd=str(PROJECT_ROOT / "word-agent"),
+        stdout=log_file, stderr=subprocess.STDOUT,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    logger.info("word-agent 已后台启动（pid=%s）", _word_agent_proc.pid)
+
+
+def _stop_word_agent() -> None:
+    global _word_agent_proc
+    if _word_agent_proc is not None and _word_agent_proc.poll() is None:
+        _word_agent_proc.terminate()
+        logger.info("word-agent 已停止（pid=%s）", _word_agent_proc.pid)
+    _word_agent_proc = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global runtime
+    settings = app.state.settings
+    runtime = await _create_runtime(
+        settings, settings["mode"], settings["doc"], auto_start=settings.get("auto_start", True)
+    )
     logger.info(
         "会议已就绪（mode=%s, store=%s, directMode=%s）",
-        settings["mode"], store.mode, settings["direct_mode"],
+        settings["mode"], runtime.store.mode, settings["direct_mode"],
     )
     yield
-    await store.close()
+    _stop_word_agent()
+    await runtime.store.close()
 
 
 app = FastAPI(title="VoiceWordReviewAgent", version="0.2.0", lifespan=lifespan)
@@ -124,6 +177,47 @@ async def api_doc() -> JSONResponse:
         return JSONResponse({"error": str(error)}, status_code=500)
 
 
+# ── 模式热切换（浏览器端操作，无需重启服务）─────────────────────────────────
+
+
+@app.get("/api/mode")
+async def api_mode() -> JSONResponse:
+    agent_alive = _word_agent_proc is not None and _word_agent_proc.poll() is None
+    return JSONResponse({"mode": _rt().mode, "agentAlive": agent_alive})
+
+
+@app.post("/api/mode")
+async def api_switch_mode(payload: dict[str, Any]) -> JSONResponse:
+    global runtime
+    mode = str(payload.get("mode", ""))
+    if mode not in ("mock", "agent"):
+        return JSONResponse({"error": "mode 只能是 mock 或 agent"}, status_code=400)
+
+    async with _mode_lock:
+        if mode == _rt().mode:
+            return JSONResponse({"ok": True, "mode": mode, "changed": False})
+        settings = app.state.settings
+        doc = settings.get("doc") or _default_agent_doc()
+        try:
+            new_runtime = await _create_runtime(settings, mode, doc)
+        except Exception as error:  # noqa: BLE001
+            logger.exception("模式切换失败")
+            return JSONResponse({"error": f"模式切换失败: {error}"}, status_code=500)
+
+        old_runtime = runtime
+        runtime = new_runtime
+        if mode == "agent":
+            _ensure_word_agent(doc, settings.get("port", 7100))
+        else:
+            _stop_word_agent()
+        try:
+            await old_runtime.store.close()
+        except Exception:  # noqa: BLE001
+            pass
+        logger.info("模式已切换: %s → %s", old_runtime.mode, mode)
+        return JSONResponse({"ok": True, "mode": mode, "changed": True})
+
+
 @app.get("/api/audit")
 async def api_audit() -> JSONResponse:
     entries = [
@@ -148,6 +242,159 @@ async def api_meeting_end() -> JSONResponse:
 async def api_export() -> JSONResponse:
     result = await _rt().export_all()
     return JSONResponse(result)
+
+
+# ── 会议状态 / 暂停监听（设计稿：顶栏 暂停监听 / 会前准备衔接）───────────────
+
+
+@app.get("/api/meeting")
+async def api_meeting_info() -> JSONResponse:
+    return JSONResponse(_rt().meeting_info())
+
+
+@app.post("/api/meeting/pause")
+async def api_meeting_pause() -> JSONResponse:
+    await _rt().pause_listening()
+    return JSONResponse({"ok": True, "paused": True})
+
+
+@app.post("/api/meeting/resume")
+async def api_meeting_resume() -> JSONResponse:
+    await _rt().resume_listening()
+    return JSONResponse({"ok": True, "paused": False})
+
+
+# ── 环境检查与 AI 重连（设计稿：会前准备 · 环境检查 / 异常状态页）─────────────
+
+
+@app.get("/api/env-check")
+async def api_env_check() -> JSONResponse:
+    return JSONResponse(await _rt().env_check())
+
+
+@app.post("/api/llm/reprobe")
+async def api_llm_reprobe() -> JSONResponse:
+    return JSONResponse(await _rt().reprobe_llm())
+
+
+# ── 参会人（设计稿：会前准备 · 参会人与角色）─────────────────────────────────
+
+
+@app.get("/api/speakers")
+async def api_speakers_list() -> JSONResponse:
+    return JSONResponse({"speakers": _rt().list_speakers()})
+
+
+@app.post("/api/speakers")
+async def api_speakers_add(payload: dict[str, Any]) -> JSONResponse:
+    try:
+        speakers = await _rt().add_speaker(
+            str(payload.get("name", "")), str(payload.get("role", "expert"))
+        )
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    return JSONResponse({"ok": True, "speakers": speakers})
+
+
+# ── 议题详情与失败处理（设计稿：议题详情抽屉 / 执行失败）─────────────────────
+
+
+@app.get("/api/topics/{topic_id}")
+async def api_topic_detail(topic_id: str) -> JSONResponse:
+    detail = _rt().topic_detail(topic_id)
+    if detail is None:
+        return JSONResponse({"error": "议题不存在"}, status_code=404)
+    return JSONResponse(detail)
+
+
+@app.post("/api/topics/{topic_id}/reopen")
+async def api_topic_reopen(topic_id: str) -> JSONResponse:
+    ok = await _rt().reopen_topic(topic_id)
+    if not ok:
+        return JSONResponse({"error": "议题不存在"}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/decisions/{decision_id}/retry")
+async def api_decision_retry(decision_id: str) -> JSONResponse:
+    result = await _rt().retry_decision(decision_id)
+    if result.get("error") == "决议不存在":
+        return JSONResponse(result, status_code=404)
+    return JSONResponse(result)
+
+
+@app.post("/api/decisions/{decision_id}/mark-done")
+async def api_decision_mark_done(decision_id: str) -> JSONResponse:
+    ok = await _rt().mark_decision_done(decision_id)
+    if not ok:
+        return JSONResponse({"error": "决议不存在"}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+# ── 朗读控制（设计稿：朗读栏 / 朗读被打断 · 断点恢复）────────────────────────
+
+
+@app.get("/api/reader")
+async def api_reader_info() -> JSONResponse:
+    return JSONResponse(_rt().reader_info())
+
+
+@app.post("/api/reader/start")
+async def api_reader_start(payload: dict[str, Any] | None = None) -> JSONResponse:
+    from_paragraph = None
+    if payload and isinstance(payload.get("fromParagraph"), int):
+        from_paragraph = max(0, int(payload["fromParagraph"]))
+    await _rt().start_reading(from_paragraph)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/reader/pause")
+async def api_reader_pause() -> JSONResponse:
+    await _rt().pause_reading()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/reader/resume")
+async def api_reader_resume() -> JSONResponse:
+    await _rt().resume_reading()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/reader/stop")
+async def api_reader_stop() -> JSONResponse:
+    await _rt().stop_reading()
+    return JSONResponse({"ok": True})
+
+
+# ── 会中设置（设计稿：设置页）─────────────────────────────────────────────────
+
+
+@app.get("/api/settings")
+async def api_settings_get() -> JSONResponse:
+    return JSONResponse(_rt().settings_snapshot())
+
+
+@app.post("/api/settings")
+async def api_settings_post(payload: dict[str, Any]) -> JSONResponse:
+    snapshot = await _rt().apply_settings(payload)
+    return JSONResponse({"ok": True, "settings": snapshot})
+
+
+# ── 导出页数据与审计下载（设计稿：结束会议与导出 / 审计与修改回放）────────────
+
+
+@app.get("/api/export/summary")
+async def api_export_summary() -> JSONResponse:
+    return JSONResponse(_rt().export_summary())
+
+
+@app.get("/api/audit/download")
+async def api_audit_download() -> JSONResponse:
+    entries = _rt().audit_entries()
+    return JSONResponse(
+        {"entries": entries, "count": len(entries)},
+        headers={"Content-Disposition": 'attachment; filename="audit-log.json"'},
+    )
 
 
 # ── 浏览器 WebSocket ─────────────────────────────────────────────────────────
@@ -291,6 +538,9 @@ def main() -> None:
     parser.add_argument("--llm-disable", action="store_true",
                         default=os.environ.get("LLM_DISABLE", "").lower() in ("1", "true"),
                         help="禁用小模型语义规范化，只用规则分类")
+    parser.add_argument("--setup", action="store_true",
+                        default=os.environ.get("SETUP", "").lower() in ("1", "true"),
+                        help="先进入会前准备页，点击「开始会议」后才启动会议")
     args = parser.parse_args()
 
     app.state.settings = {
@@ -305,6 +555,8 @@ def main() -> None:
         "llm_model": args.llm_model,
         "llm_api_key": args.llm_api_key,
         "llm_disable": args.llm_disable,
+        "auto_start": not args.setup,
+        "port": args.port,
     }
 
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")

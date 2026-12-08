@@ -1,0 +1,32 @@
+version: v1
+name: VoiceWordReviewAgent 前端界面设计
+
+tokens:
+  c.bg: { type: color, values: "#F4F5F7" }
+  c.surface: { type: color, values: "#FFFFFF" }
+  c.subtle: { type: color, values: "#F8F9FA" }
+  c.border: { type: color, values: "#E5E7EB" }
+  c.borderStrong: { type: color, values: "#D1D5DB" }
+  c.text: { type: color, values: "#1F2329" }
+  c.text2: { type: color, values: "#4B5563" }
+  c.text3: { type: color, values: "#9CA3AF" }
+  c.brand: { type: color, values: "#2563EB" }
+  c.brandSoft: { type: color, values: "#EFF6FF" }
+  c.success: { type: color, values: "#16A34A" }
+  c.successSoft: { type: color, values: "#F0FDF4" }
+  c.warning: { type: color, values: "#D97706" }
+  c.warningSoft: { type: color, values: "#FFFBEB" }
+  c.danger: { type: color, values: "#DC2626" }
+  c.dangerSoft: { type: color, values: "#FEF2F2" }
+  c.violet: { type: color, values: "#7C3AED" }
+  c.violetSoft: { type: color, values: "#F5F3FF" }
+  c.teal: { type: color, values: "#0D9488" }
+  c.tealSoft: { type: color, values: "#F0FDFA" }
+  c.dark: { type: color, values: "#1F2937" }
+  r.sm: { type: number, values: 6 }
+  r.md: { type: number, values: 8 }
+  r.lg: { type: number, values: 12 }
+  r.full: { type: number, values: 999 }
+
+pages:
+  - pages/main.uipage

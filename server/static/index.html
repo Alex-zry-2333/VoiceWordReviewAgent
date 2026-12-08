@@ -3,154 +3,970 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>VoiceWordReviewAgent · 评审会交互界面</title>
+<title>VoiceWordReviewAgent · 评审会工作台</title>
 <style>
+  /* ── 设计 Token（来自 .kimi-design/voice-word-review.kui index.kui）── */
+  :root {
+    --c-bg: #F4F5F7; --c-surface: #FFFFFF; --c-subtle: #F8F9FA;
+    --c-border: #E5E7EB; --c-border-strong: #D1D5DB;
+    --c-text: #1F2329; --c-text2: #4B5563; --c-text3: #9CA3AF;
+    --c-brand: #2563EB; --c-brand-soft: #EFF6FF;
+    --c-success: #16A34A; --c-success-soft: #F0FDF4;
+    --c-warning: #D97706; --c-warning-soft: #FFFBEB;
+    --c-danger: #DC2626; --c-danger-soft: #FEF2F2;
+    --c-violet: #7C3AED; --c-violet-soft: #F5F3FF;
+    --c-teal: #0D9488; --c-teal-soft: #F0FDFA;
+    --r-sm: 6px; --r-md: 8px; --r-lg: 12px;
+  }
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; background: #0f1117; color: #e6e8ee; height: 100vh; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: #171a23; border-bottom: 1px solid #2a2e3c; }
-  header h1 { font-size: 16px; font-weight: 600; }
-  header .badge { font-size: 12px; color: #8a90a3; }
-  header .spacer { flex: 1; }
-  button { background: #2d3345; color: #e6e8ee; border: 1px solid #3a4157; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-size: 13px; }
-  button:hover { background: #3a4157; }
-  button.primary { background: #3b6fe0; border-color: #3b6fe0; }
-  button.primary:hover { background: #2f5dc4; }
-  button.danger { background: #7a2e2e; border-color: #7a2e2e; }
-  main { flex: 1; display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 1px; background: #2a2e3c; overflow: hidden; }
-  .pane { background: #0f1117; display: flex; flex-direction: column; overflow: hidden; }
-  .pane h2 { font-size: 13px; color: #8a90a3; padding: 10px 14px; border-bottom: 1px solid #1e222e; font-weight: 600; }
-  .pane .body { flex: 1; overflow-y: auto; padding: 12px 14px; }
-  #docText { white-space: pre-wrap; font-size: 14px; line-height: 1.9; font-family: "SimSun", serif; }
-  .msg { margin-bottom: 10px; padding: 8px 12px; border-radius: 8px; font-size: 13.5px; line-height: 1.6; max-width: 92%; }
-  .msg .who { font-size: 11.5px; color: #8a90a3; margin-bottom: 3px; }
-  .msg.utterance { background: #1d2634; }
-  .msg.classify { background: transparent; border: 1px dashed #2a2e3c; color: #8a90a3; font-size: 12px; padding: 4px 10px; }
-  .msg.proposal { background: #1d3325; border-left: 3px solid #3f9d5f; }
-  .msg.decision { background: #16303e; border-left: 3px solid #3b9fe0; }
-  .msg.awaiting { background: #3a3117; border-left: 3px solid #d9a514; }
-  .msg.ok { background: #16352a; border-left: 3px solid #2fbf71; }
-  .msg.error { background: #3d1d1d; border-left: 3px solid #e05252; }
-  .msg.objection { background: #3d2517; border-left: 3px solid #e07a3b; }
-  .inputbar { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #1e222e; background: #12141c; }
-  .inputbar select { background: #1d2634; color: #e6e8ee; border: 1px solid #3a4157; border-radius: 6px; padding: 6px; font-size: 13px; }
-  .inputbar input { flex: 1; background: #1d2634; color: #e6e8ee; border: 1px solid #3a4157; border-radius: 6px; padding: 8px 12px; font-size: 14px; outline: none; }
-  .inputbar input:focus { border-color: #3b6fe0; }
-  #micBtn.recording { background: #e05252; border-color: #e05252; animation: pulse 1.2s infinite; }
+  [hidden] { display: none !important; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    background: var(--c-bg); color: var(--c-text);
+    height: 100vh; min-width: 1200px; overflow: auto;
+  }
+  .view[hidden] { display: none; }
+
+  /* ── 顶栏 ── */
+  .topbar {
+    background: var(--c-surface); border-bottom: 1px solid var(--c-border);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 16px; height: 60px;
+  }
+  .topbar .group { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .topbar .group > * { flex: none; }
+  .logo {
+    width: 28px; height: 28px; border-radius: 7px; background: var(--c-brand);
+    display: flex; align-items: center; justify-content: center; color: #fff;
+  }
+  .appname { font-size: 14px; font-weight: 700; }
+  .appsub { font-size: 12px; color: var(--c-text3); }
+  .divider { width: 1px; height: 18px; background: var(--c-border-strong); }
+  .meeting-name { font-size: 13px; font-weight: 600; color: var(--c-text2); }
+  .engine-badge {
+    display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--c-text3);
+    border: 1px solid var(--c-border); border-radius: 999px; padding: 3px 10px;
+  }
+  .phase {
+    display: flex; align-items: center; gap: 7px;
+    background: var(--c-success-soft); border: 1px solid #BBF7D0; border-radius: 999px;
+    padding: 5px 12px;
+  }
+  .phase .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-success); }
+  .phase .t { font-size: 13px; font-weight: 700; color: var(--c-success); }
+  .phase .time { font-size: 12px; font-weight: 600; color: var(--c-text2); font-variant-numeric: tabular-nums; }
+  .phase.paused { background: var(--c-subtle); border-color: var(--c-border-strong); }
+  .phase.paused .dot { background: var(--c-text3); }
+  .phase.paused .t { color: var(--c-text2); }
+  .phase.reading { background: var(--c-brand-soft); border-color: #BFDBFE; }
+  .phase.reading .dot { background: var(--c-brand); }
+  .phase.reading .t { color: var(--c-brand); }
+  .status-dots { display: flex; align-items: center; gap: 12px; }
+  .st { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--c-text2); }
+  .st .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-border-strong); }
+  .st.on .dot { background: var(--c-success); }
+  .st.brand .dot { background: var(--c-brand); }
+  .st.off .dot { background: var(--c-danger); }
+
+  button { font-family: inherit; cursor: pointer; }
+  .btn {
+    height: 32px; display: inline-flex; align-items: center; gap: 6px; flex: none;
+    border-radius: var(--r-sm); border: 1px solid var(--c-border-strong);
+    background: var(--c-surface); color: var(--c-text2); font-size: 13px; padding: 0 12px;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--c-subtle); }
+  .btn.primary { background: var(--c-brand); border-color: var(--c-brand); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: #1D4FD7; }
+  .btn.danger { border-color: #FECACA; color: var(--c-danger); background: var(--c-surface); }
+  .btn.danger:hover { background: var(--c-danger-soft); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .icon-btn {
+    width: 32px; height: 32px; border-radius: var(--r-sm); border: none; background: transparent;
+    color: var(--c-text2); display: inline-flex; align-items: center; justify-content: center;
+  }
+  .icon-btn:hover { background: var(--c-subtle); }
+
+  /* ── 主工作台三栏（screen.main）── */
+  #mainView {
+    display: grid; grid-template-rows: 60px minmax(0, 1fr);
+    grid-template-columns: 408px minmax(0, 1fr) 408px;
+    grid-template-areas: "topbar topbar topbar" "left center right";
+    height: 100vh;
+  }
+  #mainView .topbar { grid-area: topbar; }
+  .pane { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+  .pane.left { grid-area: left; background: var(--c-surface); border-right: 1px solid var(--c-border); }
+  .pane.center { grid-area: center; background: var(--c-subtle); }
+  .pane.right { grid-area: right; background: var(--c-surface); border-left: 1px solid var(--c-border); }
+  .pane-head {
+    padding: 14px 14px 12px; border-bottom: 1px solid var(--c-border);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .pane-head .row { display: flex; align-items: center; justify-content: space-between; }
+  .pane-title { font-size: 15px; font-weight: 700; }
+  .pane-count { font-size: 12px; color: var(--c-text3); }
+  .pane-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+
+  .follow { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text2); }
+  .switch { position: relative; width: 30px; height: 17px; border-radius: 999px; background: var(--c-border-strong); border: none; padding: 0; transition: background .15s; flex: none; }
+  .switch .knob { position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch.on { background: var(--c-success); }
+  .switch.on .knob { left: 15px; }
+
+  .chips { display: flex; align-items: center; gap: 6px; }
+  .chip {
+    border-radius: 999px; border: 1px solid var(--c-border-strong); background: transparent;
+    color: var(--c-text2); font-size: 12px; padding: 3px 10px; white-space: nowrap;
+  }
+  .chip.active { background: var(--c-brand-soft); border-color: var(--c-brand); color: var(--c-brand); font-weight: 600; }
+
+  /* ── 发言卡片 ── */
+  .msg {
+    border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-surface);
+    padding: 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .msg .meta { display: flex; align-items: center; justify-content: space-between; }
+  .msg .meta-l { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .avatar {
+    width: 22px; height: 22px; border-radius: 50%; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 600;
+  }
+  .msg .name { font-size: 12px; font-weight: 600; color: var(--c-text); }
+  .msg .time { font-size: 11px; color: var(--c-text3); flex: none; }
+  .msg .text { font-size: 13px; line-height: 20px; color: var(--c-text); }
+  .msg .note-line { font-size: 11px; line-height: 16px; color: var(--c-text3); }
+  .msg .topic-link {
+    display: inline-flex; align-items: center; gap: 4px; border: none; background: none;
+    font-size: 11px; font-weight: 600; color: var(--c-brand); padding: 0; cursor: pointer;
+  }
+  .tag { border-radius: 4px; font-size: 11px; font-weight: 600; padding: 1px 6px; flex: none; }
+  .tag.brand { background: var(--c-brand-soft); color: var(--c-brand); }
+  .tag.success { background: var(--c-success-soft); color: var(--c-success); }
+  .tag.warning { background: #FEF3C7; color: var(--c-warning); }
+  .tag.danger { background: var(--c-danger-soft); color: var(--c-danger); }
+  .tag.violet { background: var(--c-violet-soft); color: var(--c-violet); }
+  .msg.warn-bg { background: var(--c-warning-soft); border-color: #FDE68A; }
+  .msg.err-bg { background: var(--c-danger-soft); border-color: #FECACA; }
+  .msg.unknown { background: var(--c-warning-soft); border-color: #FDE68A; }
+  .msg.note {
+    border: 1px dashed var(--c-border-strong); background: transparent;
+    color: var(--c-text3); font-size: 12px; padding: 6px 10px;
+  }
+  .msg.note .text { font-size: 12px; color: var(--c-text3); }
+
+  /* ── 输入栏 ── */
+  .inputbar {
+    display: flex; gap: 8px; padding: 10px 12px;
+    border-top: 1px solid var(--c-border); background: var(--c-surface);
+  }
+  .inputbar select {
+    background: var(--c-surface); color: var(--c-text2); border: 1px solid var(--c-border-strong);
+    border-radius: var(--r-sm); padding: 0 6px; font-size: 13px; height: 34px;
+  }
+  .inputbar input {
+    flex: 1; min-width: 0; background: var(--c-surface); color: var(--c-text);
+    border: 1px solid var(--c-border-strong); border-radius: var(--r-sm);
+    padding: 0 12px; font-size: 13px; outline: none; height: 34px;
+  }
+  .inputbar input:focus { border-color: var(--c-brand); }
+  .inputbar input:disabled { background: var(--c-subtle); color: var(--c-text3); }
+  #micBtn { width: 34px; height: 34px; padding: 0; justify-content: center; }
+  #micBtn.recording { background: var(--c-danger); border-color: var(--c-danger); color: #fff; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: 0.6; } }
-  .topic, .decision-card { background: #171a23; border: 1px solid #2a2e3c; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 13px; }
-  .topic .status, .decision-card .status { font-size: 11px; color: #8a90a3; }
-  .decision-card button { margin-top: 6px; font-size: 12px; padding: 4px 10px; }
-  .section-title { font-size: 12px; color: #5a6178; margin: 14px 0 6px; }
+  .hint {
+    font-size: 12px; color: var(--c-text3); padding: 8px 12px;
+    border-top: 1px solid var(--c-border); background: var(--c-surface);
+  }
+
+  /* ── 中栏文档 ── */
+  .doc-badge {
+    display: flex; align-items: center; gap: 5px; border-radius: 999px;
+    background: var(--c-teal-soft); padding: 3px 10px;
+    font-size: 11px; font-weight: 600; color: var(--c-teal);
+  }
+  .paper-wrap { flex: 1; overflow: hidden; padding: 0 18px; display: flex; min-height: 0; }
+  .paper {
+    flex: 1; background: var(--c-surface); border: 1px solid var(--c-border);
+    border-radius: var(--r-md); padding: 26px 34px; overflow-y: auto;
+    font-size: 13px; line-height: 24px; color: var(--c-text2); white-space: pre-wrap;
+  }
+  .readbar {
+    border-top: 1px solid var(--c-border); background: var(--c-surface);
+    display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; gap: 12px;
+  }
+  .readbar .group { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .read-state { font-size: 12px; color: var(--c-text3); margin-left: 4px; }
+  .read-state.interrupted { color: var(--c-warning); font-weight: 600; }
+  .read-state.reading { color: var(--c-brand); font-weight: 600; }
+  .slider-row { display: flex; align-items: center; gap: 8px; margin-left: 16px; flex: none; }
+  .slider-row .lbl { font-size: 12px; color: var(--c-text3); }
+  .slider-row .val { font-size: 12px; color: var(--c-text2); width: 32px; flex: none; font-variant-numeric: tabular-nums; }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 90px; height: 4px; border-radius: 2px;
+    background: var(--c-border-strong); outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%;
+    background: #fff; border: 1px solid var(--c-brand); cursor: pointer;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 1px solid var(--c-brand); cursor: pointer;
+  }
+
+  /* ── 右栏议题与待办 ── */
+  .stats { display: flex; gap: 8px; }
+  .stat {
+    flex: 1; border: 1px solid var(--c-border); border-radius: var(--r-md);
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .stat .n { font-size: 16px; font-weight: 700; color: var(--c-text); font-variant-numeric: tabular-nums; }
+  .stat .t { font-size: 11px; color: var(--c-text3); }
+  .section-title { font-size: 12px; color: var(--c-text3); margin: 6px 2px 0; }
   .section-title:first-child { margin-top: 0; }
-  #confirmModal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 10; align-items: center; justify-content: center; }
-  #confirmModal.show { display: flex; }
-  #confirmModal .box { background: #1d212e; border: 1px solid #d9a514; border-radius: 10px; padding: 20px 24px; max-width: 480px; }
-  #confirmModal h3 { color: #d9a514; font-size: 15px; margin-bottom: 10px; }
-  #confirmModal .diff { background: #12141c; border-radius: 6px; padding: 10px 14px; margin: 10px 0; font-size: 14px; line-height: 1.8; }
-  #confirmModal .old { color: #e05252; text-decoration: line-through; }
-  #confirmModal .new { color: #2fbf71; }
-  #confirmModal .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
-  .hint { font-size: 12px; color: #5a6178; padding: 8px 14px; border-top: 1px solid #1e222e; }
-  .conn { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
-  .conn.on { background: #16352a; color: #2fbf71; }
-  .conn.off { background: #3d1d1d; color: #e05252; }
+  .card {
+    border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-surface);
+    padding: 12px; display: flex; flex-direction: column; gap: 5px; cursor: pointer;
+  }
+  .card:hover { border-color: var(--c-border-strong); }
+  .card.sel { background: var(--c-brand-soft); border-color: var(--c-brand); }
+  .card.err { border-color: #FECACA; }
+  .card .r1 { display: flex; align-items: center; justify-content: space-between; }
+  .card .r1-l { display: flex; align-items: center; gap: 8px; }
+  .card .tid { font-size: 12px; font-weight: 700; color: var(--c-text2); }
+  .card .title { font-size: 13px; font-weight: 600; color: var(--c-text); }
+  .card .meta2 { font-size: 11px; color: var(--c-text3); line-height: 18px; }
+  .card .meta2.err { color: var(--c-danger); }
+  .card .btn { margin-top: 4px; align-self: flex-start; height: 28px; font-size: 12px; }
+  .empty { color: var(--c-text3); font-size: 12px; padding: 2px; }
+
+  /* ── 会前准备页（screen.setup）── */
+  #setupView { height: 100vh; display: flex; flex-direction: column; }
+  .setup-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 24px; }
+  .setup-col { width: 880px; display: flex; flex-direction: column; gap: 10px; }
+  .setup-head .t { font-size: 20px; font-weight: 700; }
+  .setup-head .d { font-size: 13px; color: var(--c-text2); margin-top: 6px; }
+  .setup-card {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-lg);
+    padding: 14px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .setup-card .card-head { display: flex; align-items: center; justify-content: space-between; }
+  .setup-card .card-title { font-size: 14px; font-weight: 700; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; border-radius: 999px;
+    padding: 3px 10px; font-size: 12px; font-weight: 600;
+  }
+  .status-pill.ok { background: var(--c-success-soft); color: var(--c-success); }
+  .status-pill.bad { background: var(--c-danger-soft); color: var(--c-danger); }
+  .status-pill.info { background: var(--c-brand-soft); color: var(--c-brand); }
+  .doc-row { display: flex; align-items: center; justify-content: space-between; }
+  .doc-info { display: flex; align-items: center; gap: 12px; }
+  .doc-info .name { font-size: 14px; font-weight: 600; }
+  .doc-info .path { font-size: 12px; color: var(--c-text3); margin-top: 3px; }
+  .env-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 0; border-bottom: 1px solid var(--c-border);
+  }
+  .env-row:last-child { border-bottom: none; }
+  .env-row .l { display: flex; align-items: center; gap: 10px; }
+  .env-row .n { font-size: 13px; font-weight: 600; }
+  .env-row .d { font-size: 12px; color: var(--c-text3); margin-top: 2px; }
+  .env-row .s { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+  .env-row .s.ok { color: var(--c-success); }
+  .env-row .s.bad { color: var(--c-danger); }
+  .env-icon { width: 15px; height: 15px; color: var(--c-text2); display: flex; }
+  .title-input {
+    width: 100%; height: 38px; border: 1px solid var(--c-border-strong); border-radius: var(--r-sm);
+    padding: 0 12px; font-size: 13px; outline: none;
+  }
+  .title-input:focus { border-color: var(--c-brand); }
+  .speaker-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 0; border-bottom: 1px solid var(--c-border);
+  }
+  .speaker-row .l { display: flex; align-items: center; gap: 10px; }
+  .speaker-row .n { font-size: 13px; font-weight: 600; }
+  .sp-avatar {
+    width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 600;
+  }
+  .role-tag { border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 600; }
+  .role-tag.chairperson { background: var(--c-violet-soft); color: var(--c-violet); }
+  .role-tag.secretary { background: var(--c-subtle); color: var(--c-text2); }
+  .role-tag.expert { background: var(--c-subtle); color: var(--c-text2); }
+  .add-speaker {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 28px;
+    border: 1px dashed var(--c-border-strong); border-radius: var(--r-sm); background: none;
+    color: var(--c-text2); font-size: 12px; padding: 0 12px; margin-top: 8px;
+  }
+  .setup-footer { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; }
+  .setup-footer .check { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--c-success); }
+  .setup-footer .check.bad { color: var(--c-warning); }
+  .btn.big { height: 40px; padding: 0 22px; font-size: 14px; border-radius: var(--r-md); }
+
+  /* ── 导出页（screen.export）── */
+  #exportView { height: 100vh; display: flex; flex-direction: column; }
+  .export-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 24px; }
+  .export-col { width: 880px; display: flex; flex-direction: column; gap: 12px; }
+  .pending-card {
+    background: var(--c-warning-soft); border: 1px solid #FDE68A; border-radius: var(--r-lg);
+    padding: 14px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .pending-card .t { font-size: 13px; font-weight: 700; color: var(--c-warning); }
+  .pending-card .item { font-size: 12px; color: var(--c-text2); line-height: 18px; }
+  .pending-card .note { font-size: 11px; color: var(--c-text3); }
+  .export-stats { display: flex; gap: 8px; }
+  .export-file {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-lg);
+    padding: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .export-file .n { font-size: 13px; font-weight: 600; }
+  .export-file .p { font-size: 12px; color: var(--c-text3); margin-top: 3px; word-break: break-all; }
+  .export-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 0; }
+
+  /* ── 议题详情抽屉（screen.topic / screen.failed）── */
+  #drawerMask {
+    display: none; position: fixed; inset: 0; background: #11182759; z-index: 20;
+  }
+  #drawerMask.show { display: block; }
+  #topicDrawer {
+    position: fixed; top: 0; right: -520px; width: 480px; max-width: 92vw; height: 100vh;
+    background: var(--c-surface); border-left: 1px solid var(--c-border); z-index: 21;
+    transition: right .18s ease; display: flex; flex-direction: column;
+    box-shadow: -12px 0 40px #0000001a;
+  }
+  #topicDrawer.show { right: 0; }
+  #topicDrawer .d-head {
+    border-bottom: 1px solid var(--c-border); padding: 16px 20px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  #topicDrawer .d-head .t { font-size: 15px; font-weight: 700; }
+  #topicDrawer .d-head .spacer { flex: 1; }
+  #topicDrawer .d-body { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  #topicDrawer .d-foot { border-top: 1px solid var(--c-border); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  #topicDrawer .d-foot .row { display: flex; gap: 8px; }
+  #topicDrawer .d-foot .btn { flex: 1; height: 36px; justify-content: center; }
+  .d-title { font-size: 14px; font-weight: 700; }
+  .d-loc { font-size: 12px; color: var(--c-text3); }
+  .d-sec { font-size: 12px; font-weight: 700; color: var(--c-text2); }
+  .step { display: flex; align-items: flex-start; gap: 8px; }
+  .step .dot {
+    width: 14px; height: 14px; border-radius: 50%; flex: none; margin-top: 2px;
+    border: 1px solid var(--c-border-strong); background: var(--c-surface);
+  }
+  .step.done .dot { background: var(--c-success); border-color: var(--c-success); }
+  .step.current .dot { background: var(--c-brand); border-color: var(--c-brand); }
+  .step.failed .dot { background: var(--c-danger); border-color: var(--c-danger); }
+  .step .l { font-size: 12px; line-height: 18px; color: var(--c-text2); }
+  .step.current .l { color: var(--c-brand); font-weight: 600; }
+  .step.failed .l { color: var(--c-danger); font-weight: 600; }
+  .step .tm { font-size: 11px; color: var(--c-text3); }
+  .consensus-item {
+    border: 1px solid var(--c-border); border-radius: var(--r-md); padding: 8px 12px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .consensus-item .r { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .consensus-item .t { font-size: 12px; color: var(--c-text2); line-height: 18px; }
+  .consensus-item .tm { font-size: 11px; color: var(--c-text3); margin-left: auto; }
+
+  /* ── 覆盖层（审计页 / 异常状态页）── */
+  .overlay {
+    position: fixed; inset: 0; background: var(--c-bg); z-index: 15;
+    display: flex; flex-direction: column;
+  }
+  .overlay[hidden] { display: none; }
+  .overlay .o-head {
+    background: var(--c-surface); border-bottom: 1px solid var(--c-border);
+    padding: 14px 24px; display: flex; align-items: center; gap: 12px;
+  }
+  .overlay .o-head .t { font-size: 15px; font-weight: 700; }
+  .overlay .o-head .d { font-size: 12px; color: var(--c-text3); }
+  .overlay .o-head .spacer { flex: 1; }
+  .overlay .o-body { flex: 1; overflow-y: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+  .overlay .o-col { max-width: 960px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .filter-bar select {
+    height: 28px; border: 1px solid var(--c-border-strong); border-radius: var(--r-sm);
+    font-size: 12px; color: var(--c-text2); background: var(--c-surface); padding: 0 8px;
+  }
+  .audit-item {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-md);
+    padding: 10px 14px; font-size: 12px; color: var(--c-text2); line-height: 18px; word-break: break-all;
+  }
+  .audit-item .k { color: var(--c-text3); }
+  .audit-item .payload { color: var(--c-text3); font-size: 11px; margin-top: 3px; }
+  .health-card {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-lg);
+    padding: 16px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .health-card .r1 { display: flex; align-items: center; gap: 10px; }
+  .health-card .n { font-size: 14px; font-weight: 700; }
+  .health-card .desc { font-size: 12px; color: var(--c-text2); line-height: 18px; white-space: pre-wrap; }
+  .health-card .actions { display: flex; gap: 8px; }
+
+  /* ── 弹窗（高风险确认 / 设置）── */
+  .modal-mask {
+    display: none; position: fixed; inset: 0; background: #11182759; z-index: 30;
+    align-items: center; justify-content: center;
+  }
+  .modal-mask.show { display: flex; }
+  .modal {
+    width: 536px; max-width: calc(100vw - 48px); max-height: calc(100vh - 96px);
+    border-radius: var(--r-lg); background: var(--c-surface);
+    box-shadow: 0 12px 40px #00000033; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-head {
+    border-bottom: 1px solid var(--c-border); display: flex; align-items: center; gap: 10px; padding: 16px 20px;
+  }
+  .modal-head .t { font-size: 15px; font-weight: 700; }
+  .modal-head .icon-danger { color: var(--c-danger); display: flex; }
+  .modal-body { padding: 20px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .modal-foot { border-top: 1px solid var(--c-border); display: flex; gap: 8px; padding: 16px; }
+  .modal-foot .btn { flex: 1; height: 36px; justify-content: center; }
+  .diff-card { border-radius: var(--r-md); padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+  .diff-card .tag2 { font-size: 11px; font-weight: 700; }
+  .diff-card .content { font-size: 13px; line-height: 20px; }
+  .diff-card.before { background: var(--c-danger-soft); }
+  .diff-card.before .tag2 { color: var(--c-danger); }
+  .diff-card.before .content { color: var(--c-text2); }
+  .diff-card.after { background: var(--c-success-soft); }
+  .diff-card.after .tag2 { color: var(--c-success); }
+  .diff-card.after .content { color: var(--c-text); }
+  .risk-box {
+    border-radius: var(--r-md); background: var(--c-warning-soft); border: 1px solid #FDE68A;
+    padding: 12px; font-size: 12px; font-weight: 600; line-height: 18px; color: var(--c-warning);
+  }
+  .modal-note { font-size: 11px; color: var(--c-text3); }
+  .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
+  .set-row .l { display: flex; flex-direction: column; gap: 2px; }
+  .set-row .n { font-size: 13px; font-weight: 600; color: var(--c-text); }
+  .set-row .d { font-size: 12px; color: var(--c-text3); }
+  .seg { display: flex; gap: 6px; }
+  .set-slider { display: flex; align-items: center; gap: 8px; }
+  .set-slider .val { font-size: 12px; color: var(--c-text2); width: 36px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+  svg.ic { flex: none; }
 </style>
 </head>
 <body>
-<header>
-  <h1>🎙️ VoiceWordReviewAgent</h1>
-  <span class="badge">实时会议感知 · 语音修改 Word · v0.2.0 (Python)</span>
-  <span class="badge" id="engineBadge">语义引擎: …</span>
-  <span class="spacer"></span>
-  <span id="connWs" class="conn off">连接中…</span>
-  <span id="connAgent" class="conn off" style="display:none">word-agent</span>
-  <label style="font-size:13px;color:#b8bdd0;display:flex;align-items:center;gap:6px;cursor:pointer">
-    <input type="checkbox" id="directMode" checked> 直接执行模式
-  </label>
-  <button onclick="send({type:'reset'})">重置文档</button>
-  <button onclick="send({type:'export'})">导出</button>
-  <button class="danger" onclick="endMeeting()">结束会议</button>
-</header>
-<main>
-  <div class="pane">
-    <h2>📄 Word 文档（实时）</h2>
-    <div class="body"><div id="docText">加载中…</div></div>
-    <div class="hint" id="docHint">修改直接写入真实 .docx（开启修订痕迹后 Word 窗口可见）</div>
+
+<!-- ═══ 会前准备（screen.setup）═══ -->
+<div id="setupView" class="view" hidden>
+  <header class="topbar">
+    <div class="group">
+      <span class="logo" id="setupLogo"></span>
+      <span class="appname">VoiceWordReviewAgent</span>
+      <span class="appsub">AI 语音修改 Word 助手</span>
+    </div>
+    <div class="group"><span class="appsub">离线模式 · 数据不出网</span></div>
+  </header>
+  <div class="setup-body">
+    <div class="setup-col">
+      <div class="setup-head">
+        <div class="t">会前准备</div>
+        <div class="d">完成文档连接、环境检查与参会人注册后，方可开始会议</div>
+      </div>
+      <div class="setup-card">
+        <div class="card-head">
+          <span class="card-title">1. 连接 Word 文档</span>
+          <span class="status-pill" id="setupDocPill">检查中…</span>
+        </div>
+        <div class="doc-row">
+          <div class="doc-info">
+            <span id="setupDocIcon" style="color:var(--c-brand);display:flex"></span>
+            <div>
+              <div class="name" id="setupDocName">…</div>
+              <div class="path" id="setupDocPath">…</div>
+            </div>
+          </div>
+          <button class="btn" onclick="openSettings()">重新选择</button>
+        </div>
+      </div>
+      <div class="setup-card">
+        <div class="card-head"><span class="card-title">2. 环境检查</span>
+          <button class="btn" id="btnRecheck" onclick="runEnvCheck()">重新检测</button>
+        </div>
+        <div id="envRows"></div>
+      </div>
+      <div class="setup-card">
+        <span class="card-title">3. 会议名称</span>
+        <input class="title-input" id="setupTitle" value="评审会" autocomplete="off">
+      </div>
+      <div class="setup-card">
+        <div class="card-head">
+          <span class="card-title">4. 参会人与角色</span>
+          <span class="appsub">组长角色拥有裁决权与高风险修改确认权</span>
+        </div>
+        <div id="speakerRows"></div>
+        <button class="add-speaker" id="btnAddSpeaker"><span id="addSpeakerIcon"></span>添加参会人</button>
+      </div>
+      <div class="setup-footer">
+        <span class="check" id="setupCheck"><span id="setupCheckIcon"></span><span id="setupCheckText">检查中…</span></span>
+        <button class="btn primary big" id="btnStartMeeting" onclick="startMeeting()" disabled><span id="startIcon"></span>开始会议</button>
+      </div>
+    </div>
   </div>
-  <div class="pane">
-    <h2>💬 会议发言</h2>
-    <div class="body" id="feed"></div>
+</div>
+
+<!-- ═══ 主工作台（screen.main）═══ -->
+<div id="mainView" class="view" hidden>
+  <header class="topbar">
+    <div class="group">
+      <span class="logo" id="logoIcon"></span>
+      <span class="appname">VoiceWordReviewAgent</span>
+      <span class="divider"></span>
+      <span class="meeting-name" id="meetingName">评审会</span>
+      <span class="engine-badge" id="engineBadge">语义引擎: …</span>
+    </div>
+    <div class="group" style="gap:14px">
+      <span class="phase" id="phasePill"><span class="dot"></span><span class="t" id="phaseText">监听中</span><span class="time" id="phaseTime">00:00:00</span></span>
+      <span class="status-dots">
+        <span class="st" id="stMic"><span class="dot"></span>麦克风</span>
+        <span class="st" id="stAsr"><span class="dot"></span>语音识别</span>
+        <span class="st" id="stAi"><span class="dot"></span>AI</span>
+        <span class="st" id="stAgent" style="display:none"><span class="dot"></span>Word Agent</span>
+        <span class="st" id="stDoc"><span class="dot"></span>Word 文档</span>
+      </span>
+    </div>
+    <div class="group" style="gap:8px">
+      <button class="btn" id="btnPauseListen"><span id="btnPauseListenIcon"></span><span id="btnPauseListenText">暂停监听</span></button>
+      <button class="btn danger" onclick="endMeeting()">结束会议</button>
+      <span class="divider"></span>
+      <button class="icon-btn" id="navAudit" title="审计与修改回放"></button>
+      <button class="icon-btn" id="navExport" title="导出"></button>
+      <button class="icon-btn" id="navSettings" title="设置"></button>
+    </div>
+  </header>
+
+  <section class="pane left">
+    <div class="pane-head">
+      <div class="row">
+        <span class="pane-title">实时发言</span>
+        <label class="follow">跟随最新
+          <button class="switch on" id="followSw" title="跟随最新"><span class="knob"></span></button>
+        </label>
+      </div>
+      <div class="row">
+        <div class="chips">
+          <button class="chip active" data-filter="all">全部</button>
+          <button class="chip" data-filter="topic">按议题</button>
+          <button class="chip" data-filter="speaker">按说话人</button>
+        </div>
+        <span class="pane-count" id="feedCount">0 条</span>
+      </div>
+    </div>
+    <div class="pane-body" id="feed"></div>
     <div class="inputbar">
-      <select id="speaker">
-        <option>专家A</option><option>专家B</option><option>组长</option><option>秘书</option>
-      </select>
+      <select id="speaker"></select>
       <input id="textInput" placeholder='输入发言，如：把"升级改造"改成"提质升级"' autocomplete="off">
-      <button id="micBtn" title="持续聆听（Edge 浏览器语音识别）">🎤</button>
-      <button class="primary" onclick="sendUtterance()">发送</button>
+      <button class="btn" id="micBtn" title="持续聆听（Edge 浏览器语音识别）"></button>
+      <button class="btn primary" id="btnSend" onclick="sendUtterance()">发送</button>
     </div>
     <div class="hint">试试：把"99.9%"改成"99.95%" ｜ 把"500万元"改成"450万元" ｜ 念一遍 ｜ 等一下 ｜ 不行，工期太短 ｜ 就按六个月为准</div>
-  </div>
-  <div class="pane">
-    <h2>📋 议题与决议</h2>
-    <div class="body">
-      <div class="section-title">议题</div>
-      <div id="topics"><span style="color:#5a6178;font-size:12px">暂无</span></div>
-      <div class="section-title">决议</div>
-      <div id="decisions"><span style="color:#5a6178;font-size:12px">暂无</span></div>
-    </div>
-  </div>
-</main>
+  </section>
 
-<div id="confirmModal">
-  <div class="box">
-    <h3>⚠️ 编辑守卫要求人工确认</h3>
-    <div id="confirmReason" style="font-size:13px;color:#b8bdd0"></div>
-    <div class="diff">
-      <div class="old" id="confirmOld"></div>
-      <div style="color:#5a6178;font-size:12px">↓ 改为</div>
-      <div class="new" id="confirmNew"></div>
+  <section class="pane center">
+    <div class="pane-head" style="padding:14px 18px">
+      <div class="row">
+        <div class="group" style="gap:10px">
+          <span class="pane-title">文档同步预览</span>
+          <span class="doc-badge" id="docModeBadge"><span id="docModeBadgeIcon"></span><span id="docModeBadgeText">Word 当前原文</span></span>
+        </div>
+      </div>
     </div>
-    <div class="actions">
-      <button onclick="answerConfirm(false)">拒绝</button>
-      <button class="primary" onclick="answerConfirm(true)">确认执行</button>
+    <div class="paper-wrap"><div class="paper" id="docText">加载中…</div></div>
+    <div class="readbar">
+      <div class="group">
+        <button class="btn primary" id="btnReadAll"><span id="btnReadAllIcon"></span>从头朗读</button>
+        <button class="btn" id="btnReadResume" hidden><span id="btnReadResumeIcon"></span>从断点恢复朗读</button>
+        <button class="btn" id="btnReadStop" disabled>放弃朗读</button>
+        <span class="read-state" id="readState">未开始朗读</span>
+      </div>
+      <div class="group">
+        <div class="slider-row">
+          <span class="lbl">语速</span>
+          <input type="range" id="rateSlider" min="0" max="2" step="1" value="1">
+          <span class="val" id="rateVal">1.0×</span>
+        </div>
+        <div class="slider-row">
+          <span id="volIcon" style="color:var(--c-text3);display:flex"></span>
+          <input type="range" id="volSlider" min="0" max="100" step="10" value="80">
+          <span class="val" id="volVal">80</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="pane right">
+    <div class="pane-head">
+      <div class="row">
+        <span class="pane-title">议题与待办</span>
+        <span class="pane-count" id="rightTotal">共 0 项</span>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="n" id="statPending">0</span><span class="t">待确认</span></div>
+        <div class="stat"><span class="n" id="statDiverge">0</span><span class="t">存在分歧</span></div>
+        <div class="stat"><span class="n" id="statRunning">0</span><span class="t">执行中</span></div>
+        <div class="stat"><span class="n" id="statFailed">0</span><span class="t">执行失败</span></div>
+      </div>
+    </div>
+    <div class="pane-body">
+      <div class="section-title">议题</div>
+      <div id="topics" style="display:contents"><span class="empty">暂无</span></div>
+      <div class="section-title">决议</div>
+      <div id="decisions" style="display:contents"><span class="empty">暂无</span></div>
+    </div>
+  </section>
+</div>
+
+<!-- ═══ 结束会议与导出（screen.export）═══ -->
+<div id="exportView" class="view" hidden>
+  <header class="topbar">
+    <div class="group">
+      <span class="logo" id="exportLogo"></span>
+      <span class="appname">结束会议</span>
+      <span class="divider"></span>
+      <span class="meeting-name" id="exportTitle">评审会</span>
+    </div>
+  </header>
+  <div class="export-body">
+    <div class="export-col">
+      <div class="pending-card" id="exportPending" hidden>
+        <span class="t" id="exportPendingTitle">仍有未解决事项</span>
+        <div id="exportPendingList"></div>
+        <span class="note">结束会议不会丢失这些记录，未解决事项将写入会议纪要。</span>
+      </div>
+      <div class="export-stats" id="exportStats"></div>
+      <div class="d-sec">会议导出</div>
+      <div id="exportFiles"></div>
+      <div class="export-footer">
+        <button class="btn" onclick="showView('main')">返回会议</button>
+        <button class="btn primary" onclick="closeMeeting()">完成并关闭会议</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 议题详情抽屉（screen.topic / screen.failed）═══ -->
+<div id="drawerMask"></div>
+<aside id="topicDrawer">
+  <div class="d-head">
+    <span class="t">议题详情</span>
+    <span class="tag brand" id="drawerStatus">…</span>
+    <span class="spacer"></span>
+    <button class="icon-btn" id="drawerClose"></button>
+  </div>
+  <div class="d-body" id="drawerBody"></div>
+  <div class="d-foot" id="drawerFoot"></div>
+</aside>
+
+<!-- ═══ 审计与修改回放（screen.audit）═══ -->
+<div id="auditView" class="overlay" hidden>
+  <div class="o-head">
+    <span class="t">审计与修改回放</span>
+    <span class="d" id="auditCount">哈希链校验通过 · 记录不可修改、不可删除</span>
+    <span class="spacer"></span>
+    <button class="btn" id="btnAuditDownload"><span id="auditDlIcon"></span>导出审计日志 (JSON)</button>
+    <button class="icon-btn" id="auditClose"></button>
+  </div>
+  <div class="o-body">
+    <div class="o-col">
+      <div class="filter-bar" id="auditFilters">
+        <div class="chips">
+          <button class="chip active" data-atype="all">全部事件</button>
+          <button class="chip" data-atype="utterance">发言记录</button>
+          <button class="chip" data-atype="topic">议题状态变更</button>
+          <button class="chip" data-atype="proposal">决议确认</button>
+          <button class="chip" data-atype="guard">人工确认</button>
+          <button class="chip" data-atype="edit">编辑执行</button>
+          <button class="chip" data-atype="read">朗读控制</button>
+        </div>
+        <select id="auditTopicSel"><option value="">全部议题</option></select>
+        <select id="auditSpeakerSel"><option value="">全部说话人</option></select>
+      </div>
+      <div id="auditList" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 异常状态与恢复路径（screen.states）═══ -->
+<div id="healthView" class="overlay" hidden>
+  <div class="o-head">
+    <span class="t">关键异常状态与恢复路径</span>
+    <span class="d">每类异常均说明：发生了什么、造成什么影响、可以执行什么操作</span>
+    <span class="spacer"></span>
+    <button class="icon-btn" id="healthClose"></button>
+  </div>
+  <div class="o-body"><div class="o-col" id="healthList"></div></div>
+</div>
+
+<!-- ═══ 高风险修改确认弹窗（screen.confirm）═══ -->
+<div class="modal-mask" id="confirmModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span class="icon-danger" id="confirmIcon"></span>
+      <span class="t">高风险修改确认</span>
+    </div>
+    <div class="modal-body">
+      <div class="risk-box" id="confirmReason"></div>
+      <div class="diff-card before">
+        <span class="tag2">修改前</span>
+        <div class="content" id="confirmOld"></div>
+      </div>
+      <div class="diff-card after">
+        <span class="tag2">修改后</span>
+        <div class="content" id="confirmNew"></div>
+      </div>
+      <div class="modal-note">此对话框不会自动关闭；未经确认，系统不会修改 Word 文档。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="answerConfirm(false)">拒绝</button>
+      <button class="btn primary" id="btnConfirmOk" onclick="answerConfirm(true)">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 设置弹窗（screen.settings）═══ -->
+<div class="modal-mask" id="settingsModal">
+  <div class="modal">
+    <div class="modal-head"><span class="t">设置</span><span class="pane-count">会中常用设置</span></div>
+    <div class="modal-body">
+      <div class="set-row">
+        <div class="l"><span class="n">运行模式</span><span class="d">演示模式使用内置样例文档；真实 Word 模式自动拉起 word-agent</span></div>
+        <div class="seg">
+          <button class="chip" id="modeMockBtn" onclick="switchMode('mock')">演示模式</button>
+          <button class="chip" id="modeAgentBtn" onclick="switchMode('agent')">真实 Word</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="l"><span class="n">低风险修改自动执行</span><span class="d">关闭后所有修改均需人工确认；中高风险修改始终需要人工确认</span></div>
+        <button class="switch on" id="directModeSw" title="低风险修改自动执行"><span class="knob"></span></button>
+      </div>
+      <div class="set-row">
+        <div class="l"><span class="n">朗读语速</span><span class="d">0.5× ~ 1.5×，默认 1.0×</span></div>
+        <div class="set-slider">
+          <input type="range" id="setRate" min="0" max="2" step="1" value="1">
+          <span class="val" id="setRateVal">1.0×</span>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="l"><span class="n">朗读音量</span><span class="d">0 ~ 100，投影环境建议 80 以上</span></div>
+        <div class="set-slider">
+          <input type="range" id="setVol" min="0" max="100" step="10" value="80">
+          <span class="val" id="setVolVal">80</span>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="l"><span class="n">语音打断灵敏度</span><span class="d">灵敏度高时，轻微人声也会暂停朗读</span></div>
+        <div class="seg" id="segSensitivity">
+          <button class="chip" data-val="low">低</button>
+          <button class="chip active" data-val="mid">中</button>
+          <button class="chip" data-val="high">高</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="l"><span class="n">识别置信度阈值</span><span class="d">低于阈值的发言仅记录，不参与自动修改</span></div>
+        <div class="seg" id="segConfidence">
+          <button class="chip" data-val="0.3">0.30</button>
+          <button class="chip active" data-val="0.5">0.50</button>
+          <button class="chip" data-val="0.7">0.70</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="l"><span class="n">异常状态与恢复</span><span class="d">麦克风 / 语音识别 / AI 服务 / 文档连接的自查与恢复</span></div>
+        <button class="btn" onclick="openHealth()">打开检查</button>
+      </div>
+      <div class="set-row">
+        <div class="l"><span class="n">重置文档</span><span class="d">恢复为初始样例内容</span></div>
+        <button class="btn" onclick="send({type:'reset'})">重置文档</button>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" onclick="closeModal('settingsModal')">完成</button>
     </div>
   </div>
 </div>
 
 <script>
+// ── 内联 SVG 图标（描边风格，currentColor 着色）──
+const ICONS = {
+  mic: '<rect x="9" y="3" width="6" height="10" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  file: '<path d="M6 2h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M13 2v5h5"/>',
+  check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
+  circleCheck: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
+  circleX: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/>',
+  play: '<path d="M8 5v14l11-7z"/>',
+  pause: '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>',
+  download: '<path d="M12 3v10m0 0-4-4m4 4 4-4M5 21h14"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
+  history: '<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3.5 2"/>',
+  volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  userPlus: '<circle cx="9" cy="8" r="3.5"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M17 8v6M14 11h6"/>',
+  wave: '<path d="M3 12h2l2-6 3 12 3-16 3 14 2-6 2 2h1"/>',
+  robot: '<rect x="5" y="9" width="14" height="10" rx="2"/><path d="M12 5v4M8 14h.01M16 14h.01"/><circle cx="12" cy="4" r="1"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
+};
+function ic(name, size) {
+  return `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+}
+const setIcon = (id, name, size) => { document.getElementById(id).innerHTML = ic(name, size); };
+setIcon('logoIcon', 'mic', 14); setIcon('setupLogo', 'mic', 14); setIcon('exportLogo', 'mic', 14);
+setIcon('btnPauseListenIcon', 'pause', 11);
+setIcon('navAudit', 'history', 15); setIcon('navExport', 'download', 15); setIcon('navSettings', 'gear', 15);
+setIcon('micBtn', 'mic', 14);
+setIcon('btnReadAllIcon', 'play', 11); setIcon('btnReadResumeIcon', 'play', 11);
+setIcon('docModeBadgeIcon', 'file', 10); setIcon('volIcon', 'volume', 13);
+setIcon('confirmIcon', 'shield', 16); setIcon('drawerClose', 'x', 15);
+setIcon('auditClose', 'x', 15); setIcon('healthClose', 'x', 15); setIcon('auditDlIcon', 'download', 12);
+setIcon('setupDocIcon', 'file', 26); setIcon('addSpeakerIcon', 'userPlus', 11); setIcon('startIcon', 'play', 13);
+
+// ── 全局状态 ──
 const feed = document.getElementById('feed');
 const docText = document.getElementById('docText');
 const topicsBox = document.getElementById('topics');
 const decisionsBox = document.getElementById('decisions');
-const connWs = document.getElementById('connWs');
-const connAgent = document.getElementById('connAgent');
 let currentCid = null;
 let ws = null;
+let currentMode = 'mock';
+let agentConnected = false;
+let meetingStartedAt = null;
+let meetingPaused = false;
+let serverSettings = { directMode: true, ttsRate: 1.0, ttsVolume: 80, interruptSensitivity: 'mid', confidenceThreshold: 0.7 };
+const RATES = [0.5, 1.0, 1.5];
+
+// ── 视图切换 ──
+const VIEWS = { setup: 'setupView', main: 'mainView', export: 'exportView' };
+function showView(name) {
+  for (const [k, id] of Object.entries(VIEWS)) {
+    document.getElementById(id).hidden = (k !== name);
+  }
+  location.hash = '#/' + name;
+}
+async function bootView() {
+  try {
+    const r = await fetch('/api/meeting');
+    const d = await r.json();
+    meetingStartedAt = d.startedAt || null;
+    meetingPaused = !!d.paused;
+    document.getElementById('meetingName').textContent = d.title || '评审会';
+    document.getElementById('setupTitle').value = d.title || '评审会';
+    syncPhase();
+    if (d.status === 'idle') {
+      showView('setup');
+      initSetup();
+    } else {
+      showView('main');
+    }
+  } catch { showView('main'); }
+}
+
+// ── 会议计时（对齐服务端 startedAt）──
+setInterval(() => {
+  if (!meetingStartedAt) return;
+  const s = Math.max(0, Math.floor((Date.now() - Date.parse(meetingStartedAt)) / 1000));
+  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+  const mm = String(Math.floor(s % 3600 / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  document.getElementById('phaseTime').textContent = `${hh}:${mm}:${ss}`;
+}, 1000);
+
+function syncPhase() {
+  const pill = document.getElementById('phasePill');
+  const text = document.getElementById('phaseText');
+  pill.className = 'phase' + (meetingPaused ? ' paused' : (readState === 'reading' ? ' reading' : ''));
+  text.textContent = meetingPaused ? '已暂停' : (readState === 'reading' ? '朗读中' : '监听中');
+  document.getElementById('btnPauseListenText').textContent = meetingPaused ? '恢复监听' : '暂停监听';
+  document.getElementById('btnPauseListenIcon').innerHTML = ic(meetingPaused ? 'play' : 'pause', 11);
+  const input = document.getElementById('textInput');
+  input.disabled = meetingPaused;
+  document.getElementById('btnSend').disabled = meetingPaused;
+  if (meetingPaused) input.placeholder = '监听已暂停，恢复后可继续发言…';
+  else if (!listening) input.placeholder = '输入发言，如：把"升级改造"改成"提质升级"';
+}
+
+document.getElementById('btnPauseListen').onclick = async () => {
+  const url = meetingPaused ? '/api/meeting/resume' : '/api/meeting/pause';
+  try {
+    await fetch(url, { method: 'POST' });
+    meetingPaused = !meetingPaused;
+    syncPhase();
+  } catch {}
+};
+
+// ── 模式热切换（演示 / 真实 Word）──
+async function refreshModeBadge() {
+  try {
+    const r = await fetch('/api/mode');
+    const d = await r.json();
+    currentMode = d.mode;
+    document.getElementById('modeMockBtn').className = 'chip' + (d.mode === 'mock' ? ' active' : '');
+    document.getElementById('modeAgentBtn').className = 'chip' + (d.mode === 'agent' ? ' active' : '');
+    document.getElementById('docModeBadgeText').textContent =
+      d.mode === 'agent' ? '真实 Word · 修订痕迹已开启' : '演示文档 · 内置样例';
+    document.getElementById('stAgent').style.display = d.mode === 'agent' ? '' : 'none';
+    syncStatusDots();
+  } catch {}
+}
+refreshModeBadge();
+
+async function switchMode(mode) {
+  const btn = mode === 'agent' ? document.getElementById('modeAgentBtn') : document.getElementById('modeMockBtn');
+  btn.disabled = true;
+  btn.textContent = '切换中…';
+  try {
+    const r = await fetch('/api/mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+    const d = await r.json();
+    if (d.ok && d.changed) { location.reload(); return; }
+    if (d.error) addFeed({ kind: 'error', who: '系统', text: d.error, time: '' });
+  } catch (e) {
+    addFeed({ kind: 'error', who: '系统', text: '模式切换失败: ' + e, time: '' });
+  }
+  btn.disabled = false;
+  btn.textContent = mode === 'agent' ? '真实 Word' : '演示模式';
+  refreshModeBadge();
+}
+
+// ── 状态指示灯 ──
+function setDot(id, cls) { document.getElementById(id).className = 'st' + (cls ? ' ' + cls : ''); }
+function syncStatusDots() {
+  setDot('stMic', listening ? 'on' : '');
+  setDot('stAsr', speechSupported ? 'on' : 'off');
+  setDot('stDoc', (currentMode === 'mock' || agentConnected) ? 'on' : 'off');
+  setDot('stAgent', agentConnected ? 'on' : 'off');
+}
 
 // ── WebSocket 主通道（自动重连）──
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws`);
 
-  ws.onopen = () => { connWs.textContent = '已连接'; connWs.className = 'conn on'; };
+  ws.onopen = () => setDot('stDoc', 'on');
   ws.onclose = () => {
-    connWs.textContent = '已断开，重连中…'; connWs.className = 'conn off';
+    setDot('stDoc', 'off');
     setTimeout(connect, 2000);
   };
   ws.onerror = () => ws.close();
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'feed') addFeed(msg.item);
-    else if (msg.type === 'doc') docText.textContent = msg.text;
+    else if (msg.type === 'doc') { docText.textContent = msg.text; }
     else if (msg.type === 'state') renderState(msg);
     else if (msg.type === 'confirm') showConfirm(msg);
     else if (msg.type === 'tts') handleTts(msg);
+    else if (msg.type === 'read') handleRead(msg);
+    else if (msg.type === 'settings') applySettingsToUI(msg.settings);
     else if (msg.type === 'agent') {
-      connAgent.style.display = '';
-      connAgent.textContent = msg.connected ? 'word-agent 已接入' : 'word-agent 断开';
-      connAgent.className = 'conn ' + (msg.connected ? 'on' : 'off');
+      agentConnected = !!msg.connected;
+      syncStatusDots();
     }
-    else if (msg.type === 'config') directModeBox.checked = !!msg.directMode;
+    else if (msg.type === 'config') { serverSettings.directMode = !!msg.directMode; syncSettingsUI(); }
   };
 }
 connect();
@@ -159,39 +975,187 @@ function send(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
 }
 
-function addFeed(item) {
-  const div = document.createElement('div');
-  div.className = 'msg ' + item.kind;
-  div.innerHTML = `<div class="who">${escapeHtml(item.who)} · ${item.time || ''}</div>${escapeHtml(item.text)}`;
-  feed.appendChild(div);
-  feed.scrollTop = feed.scrollHeight;
+// ── 实时发言流 ──
+const KIND_META = {
+  utterance: { tag: null },
+  classify:  { note: true },
+  proposal:  { tag: ['修改建议', 'brand'] },
+  decision:  { tag: ['决议', 'violet'] },
+  awaiting:  { tag: ['待确认', 'warning'], bg: 'warn-bg' },
+  ok:        { tag: ['已执行', 'success'] },
+  error:     { tag: ['错误', 'danger'], bg: 'err-bg' },
+  objection: { tag: ['异议', 'warning'] },
+};
+const AVATAR_COLORS = [
+  ['var(--c-teal-soft)', 'var(--c-teal)'],
+  ['var(--c-brand-soft)', 'var(--c-brand)'],
+  ['var(--c-violet-soft)', 'var(--c-violet)'],
+  ['#FEF3C7', 'var(--c-warning)'],
+];
+const feedItems = [];
+let followOn = true;
+let feedFilter = 'all';
+
+function avatarColor(name) {
+  let h = 0;
+  for (const ch of String(name)) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
 }
+
+function addFeed(item) {
+  feedItems.push(item);
+  renderFeed();
+}
+
+function renderFeed() {
+  feed.innerHTML = '';
+  const list = feedItems.filter(it => {
+    if (feedFilter === 'all') return true;
+    if (feedFilter === 'topic') return ['proposal', 'decision', 'awaiting', 'ok', 'error'].includes(it.kind);
+    return ['utterance', 'objection'].includes(it.kind);  // 按说话人：只看人工发言
+  });
+  for (const item of list) {
+    const meta = KIND_META[item.kind] || {};
+    // 低置信度发言 → 未识别警示卡（设计稿：发言人-5 · 身份未识别）
+    const lowConfidence = item.kind === 'utterance'
+      && typeof item.confidence === 'number'
+      && item.confidence < serverSettings.confidenceThreshold;
+    const div = document.createElement('div');
+    div.className = 'msg' + (meta.note ? ' note' : '') + (lowConfidence ? ' unknown' : (meta.bg ? ' ' + meta.bg : ''));
+    if (meta.note) {
+      div.innerHTML = `<div class="text">${escapeHtml(item.who)} · ${escapeHtml(item.text)}</div>`;
+    } else {
+      const [bg, fg] = lowConfidence ? ['#FDE68A', 'var(--c-warning)'] : avatarColor(item.who);
+      const tag = lowConfidence
+        ? '<span class="tag warning">未识别</span>'
+        : (meta.tag ? `<span class="tag ${meta.tag[1]}">${meta.tag[0]}</span>` : '');
+      const topicLink = item.topicId
+        ? `<button class="topic-link" onclick="openTopicDrawer('${item.topicId}')">${ic('link', 10)}关联议题 ${escapeHtml(shortId(item.topicId))}</button>`
+        : '';
+      const noteLine = lowConfidence
+        ? `<div class="note-line">置信度 ${item.confidence.toFixed(2)} · 低于阈值 ${serverSettings.confidenceThreshold} · 仅记录，不触发自动处理</div>`
+        : '';
+      div.innerHTML =
+        `<div class="meta"><div class="meta-l">` +
+        `<span class="avatar" style="background:${bg};color:${fg}">${escapeHtml(String(item.who).slice(0, 1))}</span>` +
+        `<span class="name">${escapeHtml(item.who)}</span>${tag}</div>` +
+        `<span class="time">${escapeHtml(item.time || '')}</span></div>` +
+        `<div class="text">${escapeHtml(item.text)}</div>${noteLine}${topicLink}`;
+    }
+    feed.appendChild(div);
+  }
+  document.getElementById('feedCount').textContent = list.length + ' 条';
+  if (followOn) feed.scrollTop = feed.scrollHeight;
+}
+
+function shortId(id) {
+  const s = String(id);
+  return s.length > 10 ? s.slice(0, 4) + '-' + s.slice(-4) : s;
+}
+
+document.getElementById('followSw').onclick = (e) => {
+  followOn = !followOn;
+  e.currentTarget.classList.toggle('on', followOn);
+  if (followOn) feed.scrollTop = feed.scrollHeight;
+};
+document.querySelectorAll('.chips .chip[data-filter]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.chips .chip[data-filter]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    feedFilter = btn.dataset.filter;
+    renderFeed();
+  };
+});
 
 function escapeHtml(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// ── 议题与决议 ──
+const DECISION_STATUS = {
+  pending:   ['待确认', 'warning'],
+  awaiting:  ['待确认', 'warning'],
+  awaiting_confirm: ['待确认', 'warning'],
+  guard_checking: ['校验中', 'brand'],
+  executing: ['执行中', 'brand'],
+  verifying: ['验证中', 'brand'],
+  executed:  ['已执行', 'success'],
+  done:      ['已执行', 'success'],
+  completed: ['已完成', 'success'],
+  verified:  ['已验证', 'success'],
+  failed:    ['执行失败', 'danger'],
+  revoked:   ['已撤销', 'danger'],
+};
+const TOPIC_STATUS = {
+  proposed: '已提出', open: '讨论中', discussing: '讨论中',
+  conflicted: '存在分歧', confirmed: '已确认',
+  executing: '执行中', applied: '已应用', verified: '已验证',
+  revoked: '已撤销', failed: '执行失败', closed: '已关闭', resolved: '已解决',
+};
+function topicStatusText(s) {
+  return TOPIC_STATUS[String(s).toLowerCase()] || s;
+}
+
+let lastState = null;
 function renderState(s) {
+  lastState = s;
+  if (s.title) document.getElementById('meetingName').textContent = s.title;
+  if (s.startedAt) meetingStartedAt = s.startedAt;
+  if (typeof s.paused === 'boolean' && s.paused !== meetingPaused) {
+    meetingPaused = s.paused;
+  }
+  if (s.settings) applySettingsToUI(s.settings);
+  syncPhase();
   if (s.classifier) {
     const isLlm = String(s.classifier).startsWith('llm');
     document.getElementById('engineBadge').textContent =
-      '语义引擎: ' + (isLlm ? '🧠 小模型 ' + s.classifier.slice(4) : '📏 规则');
+      '语义引擎: ' + (isLlm ? '小模型 ' + s.classifier.slice(4) : '规则');
+    setDot('stAi', isLlm ? 'brand' : '');
   }
   if (s.mode === 'agent') {
-    connAgent.style.display = '';
-    connAgent.textContent = s.agentConnected ? 'word-agent 已接入' : '等待 word-agent';
-    connAgent.className = 'conn ' + (s.agentConnected ? 'on' : 'off');
+    agentConnected = !!s.agentConnected;
+    syncStatusDots();
   }
-  topicsBox.innerHTML = s.topics.length ? '' : '<span style="color:#5a6178;font-size:12px">暂无</span>';
+  if (s.reader) handleRead({ type: 'read', state: s.reader.state, paragraphIndex: s.reader.paragraphIndex, paragraphCount: s.reader.paragraphCount });
+
+  // 议题卡片（点击打开详情抽屉）
+  topicsBox.innerHTML = s.topics.length ? '' : '<span class="empty">暂无</span>';
   for (const t of s.topics) {
-    topicsBox.innerHTML += `<div class="topic"><div>${escapeHtml(t.title)}</div><div class="status">${t.id} · ${t.status}${t.objections ? ' · 异议×' + t.objections : ''}</div></div>`;
+    const isFailed = String(t.status).toUpperCase() === 'FAILED';
+    const chip = t.objections
+      ? `<span class="tag warning">异议×${t.objections}</span>`
+      : `<span class="tag ${isFailed ? 'danger' : 'brand'}">${escapeHtml(topicStatusText(t.status))}</span>`;
+    topicsBox.innerHTML +=
+      `<div class="card${isFailed ? ' err' : ''}" onclick="openTopicDrawer('${t.id}')">` +
+      `<div class="r1"><div class="r1-l"><span class="tid">${escapeHtml(shortId(t.id))}</span>${chip}</div></div>` +
+      `<div class="title">${escapeHtml(t.title)}</div></div>`;
   }
-  decisionsBox.innerHTML = s.decisions.length ? '' : '<span style="color:#5a6178;font-size:12px">暂无</span>';
+
+  // 决议卡片
+  decisionsBox.innerHTML = s.decisions.length ? '' : '<span class="empty">暂无</span>';
   for (const d of s.decisions) {
+    const [label, color] = DECISION_STATUS[String(d.status).toLowerCase()] || [d.status, 'brand'];
     const btn = (d.status === 'pending')
-      ? `<button class="primary" onclick="send({type:'execute', decisionId:'${d.id}'})">执行</button>` : '';
-    decisionsBox.innerHTML += `<div class="decision-card"><div>"${escapeHtml(d.oldText)}" → "${escapeHtml(d.newText)}"</div><div class="status">${d.id} · ${d.status} · 高风险:${d.isHighRisk ? '是' : '否'}</div>${btn}</div>`;
+      ? `<button class="btn primary" onclick="event.stopPropagation();send({type:'execute', decisionId:'${d.id}'})">执行</button>` : '';
+    decisionsBox.innerHTML +=
+      `<div class="card${d.status === 'failed' ? ' err' : ''}" onclick="openTopicDrawer(null,'${d.id}')">` +
+      `<div class="r1"><div class="r1-l"><span class="tid">${escapeHtml(shortId(d.id))}</span>` +
+      `<span class="tag ${color}">${label}</span>${d.isHighRisk ? '<span class="tag danger">高风险</span>' : ''}</div></div>` +
+      `<div class="title">"${escapeHtml(d.oldText)}" → "${escapeHtml(d.newText)}"</div>${btn}</div>`;
   }
+
+  // 统计（待确认 / 存在分歧 / 执行中 / 执行失败）
+  const dec = s.decisions;
+  document.getElementById('statPending').textContent =
+    dec.filter(d => ['pending', 'awaiting', 'awaiting_confirm'].includes(String(d.status).toLowerCase())).length;
+  document.getElementById('statDiverge').textContent =
+    s.topics.filter(t => t.objections > 0).length;
+  document.getElementById('statRunning').textContent =
+    dec.filter(d => ['executing', 'verifying', 'guard_checking'].includes(String(d.status).toLowerCase())).length;
+  document.getElementById('statFailed').textContent =
+    dec.filter(d => d.status === 'failed').length;
+  document.getElementById('rightTotal').textContent =
+    `共 ${s.topics.length + dec.length} 项`;
 }
 
 // ── 发言 ──
@@ -217,12 +1181,17 @@ function answerConfirm(yes) {
   send({ type: 'confirm', cid: currentCid, yes });
 }
 
-// ── 浏览器 TTS ──
+// ── 浏览器 TTS（服务端 DocumentReader 驱动，语速/音量作用于每段）──
+function applyVoiceParams(u) {
+  u.lang = 'zh-CN';
+  u.rate = RATES[rateSlider.value];
+  u.volume = volSlider.value / 100;
+}
 function handleTts(msg) {
   if (msg.action === 'speak') {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(msg.text);
-    u.lang = 'zh-CN';
+    applyVoiceParams(u);
     u.onend = () => send({ type: 'tts-done', id: msg.id });
     u.onerror = () => send({ type: 'tts-done', id: msg.id });
     speechSynthesis.speak(u);
@@ -231,8 +1200,56 @@ function handleTts(msg) {
   }
 }
 
+// ── 朗读栏（服务端朗读状态机 + 断点恢复）──
+let readState = 'idle';
+let readPos = { paragraphIndex: 0, paragraphCount: 0 };
+const rateSlider = document.getElementById('rateSlider');
+const volSlider = document.getElementById('volSlider');
+rateSlider.oninput = () => {
+  document.getElementById('rateVal').textContent = RATES[rateSlider.value].toFixed(1) + '×';
+  postSettings({ ttsRate: RATES[rateSlider.value] });
+};
+volSlider.oninput = () => {
+  document.getElementById('volVal').textContent = volSlider.value;
+  postSettings({ ttsVolume: Number(volSlider.value) });
+};
+
+function handleRead(msg) {
+  readState = msg.state || 'idle';
+  readPos = { paragraphIndex: msg.paragraphIndex || 0, paragraphCount: msg.paragraphCount || 0 };
+  const el = document.getElementById('readState');
+  const resumeBtn = document.getElementById('btnReadResume');
+  const stopBtn = document.getElementById('btnReadStop');
+  el.className = 'read-state';
+  if (readState === 'reading') {
+    el.classList.add('reading');
+    el.textContent = `朗读中 · 第 ${readPos.paragraphIndex + 1}${readPos.paragraphCount ? ' / ' + readPos.paragraphCount : ''} 段`;
+    resumeBtn.hidden = true;
+    stopBtn.disabled = false;
+  } else if (readState === 'paused' || readState === 'interrupted') {
+    el.classList.add('interrupted');
+    el.textContent = `已打断 · 已记住断点：第 ${readPos.paragraphIndex + 1} 段`;
+    resumeBtn.hidden = false;
+    stopBtn.disabled = false;
+  } else {
+    el.textContent = readState === 'stopped' ? '已停止' : '未开始朗读';
+    resumeBtn.hidden = true;
+    stopBtn.disabled = true;
+  }
+  syncPhase();
+}
+document.getElementById('btnReadAll').onclick = () => fetch('/api/reader/start', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+});
+document.getElementById('btnReadResume').onclick = () => fetch('/api/reader/resume', { method: 'POST' });
+document.getElementById('btnReadStop').onclick = () => {
+  speechSynthesis.cancel();
+  fetch('/api/reader/stop', { method: 'POST' });
+};
+
 // ── 持续聆听（Edge 浏览器 Web Speech API，整场会议自动记录）──
 const micBtn = document.getElementById('micBtn');
+const speechSupported = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 let recognition = null;
 let listening = false;
 
@@ -287,26 +1304,499 @@ micBtn.onclick = () => {
 
 function syncMicButton(active) {
   micBtn.classList.toggle('recording', active);
-  micBtn.textContent = active ? '⏹' : '🎤';
+  micBtn.innerHTML = ic(active ? 'stop' : 'mic', 14);
   micBtn.title = active ? '正在持续聆听…点击停止' : '开始持续聆听（整场会议自动记录）';
-  document.getElementById('textInput').placeholder = active
-    ? '正在聆听，识别到发言会自动发送…'
-    : '输入发言，如：把"升级改造"改成"提质升级"';
+  if (!meetingPaused) {
+    document.getElementById('textInput').placeholder = active
+      ? '正在聆听，识别到发言会自动发送…'
+      : '输入发言，如：把"升级改造"改成"提质升级"';
+  }
+  setDot('stMic', active ? 'on' : '');
 }
 
-// ── 直接执行模式开关 ──
-const directModeBox = document.getElementById('directMode');
-directModeBox.onchange = () => send({ type: 'config', directMode: directModeBox.checked });
+// ── 设置（读写 /api/settings，多客户端经 WS 同步）──
+async function postSettings(patch) {
+  try {
+    await fetch('/api/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+  } catch {}
+}
+function applySettingsToUI(s) {
+  if (!s) return;
+  Object.assign(serverSettings, s);
+  syncSettingsUI();
+}
+function syncSettingsUI() {
+  document.getElementById('directModeSw').classList.toggle('on', !!serverSettings.directMode);
+  const rateIdx = RATES.indexOf(serverSettings.ttsRate);
+  rateSlider.value = rateIdx >= 0 ? rateIdx : 1;
+  document.getElementById('rateVal').textContent = RATES[rateSlider.value].toFixed(1) + '×';
+  document.getElementById('setRate').value = rateSlider.value;
+  document.getElementById('setRateVal').textContent = RATES[rateSlider.value].toFixed(1) + '×';
+  volSlider.value = serverSettings.ttsVolume;
+  document.getElementById('volVal').textContent = serverSettings.ttsVolume;
+  document.getElementById('setVol').value = serverSettings.ttsVolume;
+  document.getElementById('setVolVal').textContent = serverSettings.ttsVolume;
+  document.querySelectorAll('#segSensitivity .chip').forEach(b =>
+    b.classList.toggle('active', b.dataset.val === serverSettings.interruptSensitivity));
+  document.querySelectorAll('#segConfidence .chip').forEach(b =>
+    b.classList.toggle('active', Number(b.dataset.val) === Number(serverSettings.confidenceThreshold)));
+}
+document.getElementById('directModeSw').onclick = () => {
+  postSettings({ directMode: !serverSettings.directMode });
+};
+document.getElementById('setRate').oninput = (e) => {
+  document.getElementById('setRateVal').textContent = RATES[e.target.value].toFixed(1) + '×';
+  postSettings({ ttsRate: RATES[e.target.value] });
+};
+document.getElementById('setVol').oninput = (e) => {
+  document.getElementById('setVolVal').textContent = e.target.value;
+  postSettings({ ttsVolume: Number(e.target.value) });
+};
+document.querySelectorAll('#segSensitivity .chip').forEach(b =>
+  b.onclick = () => postSettings({ interruptSensitivity: b.dataset.val }));
+document.querySelectorAll('#segConfidence .chip').forEach(b =>
+  b.onclick = () => postSettings({ confidenceThreshold: Number(b.dataset.val) }));
 
-// ── 会议控制 ──
+// ── 议题详情抽屉 ──
+function openTopicDrawer(topicId, decisionId) {
+  if (!topicId && decisionId && lastState) {
+    const dec = lastState.decisions.find(d => d.id === decisionId);
+    topicId = dec && dec.topicId;
+  }
+  if (!topicId) return;
+  document.getElementById('drawerMask').classList.add('show');
+  document.getElementById('topicDrawer').classList.add('show');
+  loadTopicDetail(topicId);
+}
+function closeTopicDrawer() {
+  document.getElementById('drawerMask').classList.remove('show');
+  document.getElementById('topicDrawer').classList.remove('show');
+}
+document.getElementById('drawerClose').onclick = closeTopicDrawer;
+document.getElementById('drawerMask').onclick = closeTopicDrawer;
+
+async function loadTopicDetail(topicId) {
+  const body = document.getElementById('drawerBody');
+  const foot = document.getElementById('drawerFoot');
+  body.innerHTML = '<span class="empty">加载中…</span>';
+  foot.innerHTML = '';
+  let d;
+  try {
+    const r = await fetch(`/api/topics/${encodeURIComponent(topicId)}`);
+    d = await r.json();
+    if (d.error) { body.innerHTML = `<span class="empty">${escapeHtml(d.error)}</span>`; return; }
+  } catch (e) {
+    body.innerHTML = `<span class="empty">加载失败：${escapeHtml(String(e))}</span>`; return;
+  }
+  const statusText = topicStatusText(d.topic.status);
+  const isFailed = String(d.topic.status).toUpperCase() === 'FAILED';
+  document.getElementById('drawerStatus').className = 'tag ' + (isFailed ? 'danger' : 'brand');
+  document.getElementById('drawerStatus').textContent = statusText;
+
+  const dec = d.decision;
+  let html = `<div class="d-title">${escapeHtml(d.topic.id)} · ${escapeHtml(d.topic.title)}</div>`;
+  if (dec) {
+    html += `<div class="d-loc">目标文本：「${escapeHtml(dec.oldText.slice(0, 40))}」 · 确认人：${escapeHtml(dec.confirmedBy || '—')}</div>`;
+    html += `<div class="d-sec">修改前后对比</div>`;
+    html += `<div class="diff-card before"><span class="tag2">修改前</span><div class="content">${escapeHtml(dec.oldText)}</div></div>`;
+    html += `<div class="diff-card after"><span class="tag2">修改后</span><div class="content">${escapeHtml(dec.newText)}</div></div>`;
+    if (dec.isHighRisk) {
+      html += `<div class="risk-box">高风险修改 · 必须由组长确认。组长确认前不会执行。</div>`;
+    }
+  }
+  if (isFailed && dec) {
+    html += `<div class="risk-box">修改执行失败：${escapeHtml(dec.error || '目标文本在文档中未找到')}</div>`;
+    if (dec.actualOldText) {
+      html += `<div class="d-sec">预期内容 / 文档实际内容</div>`;
+      html += `<div class="diff-card before"><span class="tag2">议题记录的目标文本（修改前快照）</span><div class="content">${escapeHtml(dec.oldText)}</div></div>`;
+      html += `<div class="diff-card after"><span class="tag2">文档当前实际内容</span><div class="content">${escapeHtml(dec.actualOldText)}</div></div>`;
+    }
+  }
+  if (d.consensus.length) {
+    html += `<div class="d-sec">共识依据</div>`;
+    for (const c of d.consensus) {
+      const [bg, fg] = avatarColor(c.speaker);
+      html += `<div class="consensus-item"><div class="r">` +
+        `<span class="avatar" style="background:${bg};color:${fg}">${escapeHtml(String(c.speaker).slice(0, 1))}</span>` +
+        `<span style="font-weight:600">${escapeHtml(c.speaker)}</span>` +
+        `<span class="tag brand">${escapeHtml(c.type)}</span>` +
+        `<span class="tm">${escapeHtml(c.time)}</span></div>` +
+        `<div class="t">${escapeHtml(c.text)}</div></div>`;
+    }
+  }
+  if (d.progress.length) {
+    html += `<div class="d-sec">执行进度</div>`;
+    for (const s of d.progress) {
+      html += `<div class="step ${s.status}"><span class="dot"></span>` +
+        `<div><div class="l">${escapeHtml(s.label)}</div>` +
+        (s.time ? `<div class="tm">${escapeHtml(String(s.time).slice(0, 19).replace('T', ' '))}</div>` : '') +
+        `</div></div>`;
+    }
+  }
+  if (d.topic.objections && d.topic.objections.length) {
+    html += `<div class="d-sec">异议记录</div>`;
+    for (const o of d.topic.objections) {
+      html += `<div class="consensus-item"><div class="t">${escapeHtml(o.raisedBy)}：${escapeHtml(o.reason)}（${o.resolved ? '已解决' : '未解决'}）</div></div>`;
+    }
+  }
+  body.innerHTML = html;
+
+  // 操作按钮：按议题状态给出（设计稿 screen.topic / screen.failed）
+  if (dec) {
+    if (isFailed) {
+      foot.innerHTML =
+        `<button class="btn primary" data-act="retry">以当前文档内容重新定位目标</button>` +
+        `<div class="row"><button class="btn" data-act="mark-done">已在 Word 中手动修改，标记为完成</button></div>` +
+        `<div class="row"><button class="btn danger" data-act="reopen">退回讨论，等待专家组重新决议</button></div>`;
+    } else if (['pending', 'awaiting_confirm'].includes(String(dec.status).toLowerCase())) {
+      foot.innerHTML =
+        `<div class="row"><button class="btn primary" data-act="execute">确认执行修改</button>` +
+        `<button class="btn danger" data-act="reopen">拒绝执行</button></div>` +
+        `<div class="row"><button class="btn" data-act="close">返回继续讨论</button></div>`;
+    } else {
+      foot.innerHTML = `<div class="row"><button class="btn" data-act="close">返回</button></div>`;
+    }
+  } else {
+    foot.innerHTML = `<div class="row"><button class="btn" data-act="close">返回继续讨论</button></div>`;
+  }
+  foot.querySelectorAll('button').forEach(b => {
+    b.onclick = () => drawerAction(b.dataset.act, topicId, dec && dec.id);
+  });
+}
+
+async function drawerAction(act, topicId, decisionId) {
+  const post = (url) => fetch(url, { method: 'POST' });
+  if (act === 'close') { closeTopicDrawer(); return; }
+  if (act === 'execute' && decisionId) send({ type: 'execute', decisionId });
+  if (act === 'retry' && decisionId) await post(`/api/decisions/${encodeURIComponent(decisionId)}/retry`);
+  if (act === 'mark-done' && decisionId) await post(`/api/decisions/${encodeURIComponent(decisionId)}/mark-done`);
+  if (act === 'reopen') await post(`/api/topics/${encodeURIComponent(topicId)}/reopen`);
+  closeTopicDrawer();
+}
+
+// ── 审计与修改回放 ──
+let auditEntries = [];
+const AUDIT_LABEL = {
+  'meeting.started': e => `会议开始 · 文档「${e.payload.documentPath || ''}」已连接`,
+  'meeting.ended': () => '会议结束',
+  'utterance.received': e => `发言 · ${e.payload.speakerId || ''}：「${String(e.payload.text || '').slice(0, 40)}」`,
+  'utterance.classified': e => `语义分类 → ${e.payload.classifiedType || ''}（置信度 ${e.payload.score ?? '—'}）`,
+  'proposal.created': e => `提案创建：「${e.payload.oldText || ''}」→「${e.payload.newText || '(删除)'}」`,
+  'proposal.approved': () => '提案通过（形成决议）',
+  'topic.state_changed': e => `议题「${e.payload.title || ''}」：${e.payload.from || ''} → ${e.payload.to || ''}`,
+  'guard.confirm_requested': () => '守卫评估 · 需人工确认',
+  'guard.passed': () => '前置校验通过',
+  'guard.failed': e => `守卫拦截：${e.payload.reason || ''}`,
+  'edit.executed': e => e.payload.manualCompleted ? '人工标记：已在 Word 中手动修改' : '编辑执行成功',
+  'edit.verified': () => '回读验证一致',
+  'edit.failed': e => `编辑失败：${e.payload.error || ''}`,
+  'read.started': () => '开始朗读',
+  'read.paused': () => '朗读暂停',
+  'read.resumed': () => '朗读恢复',
+  'read.stopped': () => '朗读停止',
+  'read.interrupted': e => `朗读被打断 · ${e.payload.by || ''}`,
+  'config.changed': () => '配置变更',
+  'error.occurred': e => `错误：${e.payload.error || ''}`,
+};
+let auditFilter = 'all';
+function auditTypeOf(e) {
+  const t = e.eventType || '';
+  if (t.startsWith('utterance')) return 'utterance';
+  if (t.startsWith('topic')) return 'topic';
+  if (t.startsWith('proposal')) return 'proposal';
+  if (t.startsWith('guard')) return 'guard';
+  if (t.startsWith('edit')) return 'edit';
+  if (t.startsWith('read')) return 'read';
+  return 'other';
+}
+async function openAudit() {
+  document.getElementById('auditView').hidden = false;
+  const list = document.getElementById('auditList');
+  list.innerHTML = '<span class="empty">加载中…</span>';
+  try {
+    const r = await fetch('/api/audit');
+    const d = await r.json();
+    auditEntries = d.entries;
+    document.getElementById('auditCount').textContent = `共 ${d.count} 条 · 记录不可修改、不可删除`;
+    // 议题 / 说话人下拉
+    const topics = new Set(), speakers = new Set();
+    for (const e of auditEntries) {
+      if (e.relatedId && String(e.relatedId).startsWith('T-')) topics.add(e.relatedId);
+      if (e.payload && e.payload.speakerId) speakers.add(e.payload.speakerId);
+    }
+    document.getElementById('auditTopicSel').innerHTML =
+      '<option value="">全部议题</option>' + [...topics].map(t => `<option>${escapeHtml(t)}</option>`).join('');
+    document.getElementById('auditSpeakerSel').innerHTML =
+      '<option value="">全部说话人</option>' + [...speakers].map(s => `<option>${escapeHtml(s)}</option>`).join('');
+    renderAudit();
+  } catch (e) {
+    list.innerHTML = `<span class="empty">审计加载失败：${escapeHtml(String(e))}</span>`;
+  }
+}
+function renderAudit() {
+  const topicSel = document.getElementById('auditTopicSel').value;
+  const speakerSel = document.getElementById('auditSpeakerSel').value;
+  const list = document.getElementById('auditList');
+  const items = auditEntries.filter(e => {
+    if (auditFilter !== 'all' && auditTypeOf(e) !== auditFilter) return false;
+    if (topicSel && e.relatedId !== topicSel) return false;
+    if (speakerSel && (!e.payload || e.payload.speakerId !== speakerSel)) return false;
+    return true;
+  });
+  if (!items.length) { list.innerHTML = '<span class="empty">无匹配记录</span>'; return; }
+  list.innerHTML = items.map(e => {
+    const label = (AUDIT_LABEL[e.eventType] || (() => e.eventType))(e);
+    const ts = String(e.timestamp || '').slice(11, 19);
+    return `<div class="audit-item"><span class="k">#${e.seq} · ${ts} · ${e.actor}</span> ${escapeHtml(label)}` +
+      `<div class="payload">${escapeHtml(JSON.stringify(e.payload))}</div></div>`;
+  }).join('');
+}
+document.querySelectorAll('#auditFilters .chip[data-atype]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#auditFilters .chip[data-atype]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    auditFilter = btn.dataset.atype;
+    renderAudit();
+  };
+});
+document.getElementById('auditTopicSel').onchange = renderAudit;
+document.getElementById('auditSpeakerSel').onchange = renderAudit;
+document.getElementById('btnAuditDownload').onclick = () => { location.href = '/api/audit/download'; };
+document.getElementById('auditClose').onclick = () => { document.getElementById('auditView').hidden = true; };
+document.getElementById('navAudit').onclick = openAudit;
+
+// ── 异常状态与恢复路径 ──
+async function openHealth() {
+  closeModal('settingsModal');
+  document.getElementById('healthView').hidden = false;
+  const list = document.getElementById('healthList');
+  list.innerHTML = '<span class="empty">检查中…</span>';
+  let env = null;
+  try { env = await (await fetch('/api/env-check')).json(); } catch {}
+
+  const cards = [];
+  // 麦克风
+  let micOk = false, micDesc = '';
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    micOk = devices.some(d => d.kind === 'audioinput');
+    micDesc = micOk ? '检测到可用录音设备。' : '未检测到可用录音设备。';
+  } catch (e) { micDesc = '无法枚举设备：' + e; }
+  cards.push({
+    name: '麦克风' + (micOk ? '' : '无权限 / 未检测到设备'), ok: micOk,
+    desc: micOk ? `${micDesc}\n影响：无。会议音频可正常采集。` : `${micDesc}\n影响：无法采集会议音频。\n操作：在浏览器地址栏允许麦克风权限，或打开系统设置授权。`,
+    actions: [['重新检测', 'recheck']],
+  });
+  // 语音识别
+  cards.push({
+    name: '语音识别服务' + (speechSupported ? '' : '中断'), ok: speechSupported,
+    desc: speechSupported
+      ? '浏览器 Web Speech API 可用（Edge 推荐）。\n影响：无。'
+      : '当前浏览器不支持 Web Speech API。\n影响：语音无法转写为文字，只能手动输入。\n操作：请使用 Edge 浏览器打开本页面。',
+    actions: speechSupported ? [['重启识别服务', 'restart-asr']] : [],
+  });
+  // AI 服务
+  const ai = env && env.ai;
+  cards.push({
+    name: 'AI 服务' + (ai && ai.degraded ? '不可用 · 已降级为规则模式' : ''), ok: !(ai && ai.degraded),
+    desc: ai && ai.degraded
+      ? `当前引擎：${ai.engine}。\n影响：语义分类退回规则匹配，复杂表述可能无法识别。\n操作：确认本地模型服务（Ollama）已启动后重试连接。`
+      : `当前引擎：${ai ? ai.engine : '…'}。\n影响：无。`,
+    actions: [['重试连接 AI 服务', 'reprobe']],
+  });
+  // Word 文档
+  const docOk = env ? env.doc.ok : false;
+  cards.push({
+    name: 'Word 文档' + (docOk ? '' : '已被关闭或未连接'), ok: docOk,
+    desc: docOk
+      ? '文档可读，编辑通道正常。\n影响：无。'
+      : `文档读取失败：${env ? env.doc.error : '服务不可达'}。\n影响：编辑暂停，修改无法写入文档。\n操作：重新打开 Word 文档后重新检测；演示模式不依赖真实 Word。`,
+    actions: [['重新检测', 'recheck']],
+  });
+  list.innerHTML = cards.map((c, i) =>
+    `<div class="health-card"><div class="r1">` +
+    `<span class="status-pill ${c.ok ? 'ok' : 'bad'}">${c.ok ? '正常' : '异常'}</span>` +
+    `<span class="n">${escapeHtml(c.name)}</span></div>` +
+    `<div class="desc">${escapeHtml(c.desc)}</div>` +
+    (c.actions.length ? `<div class="actions">${c.actions.map(([t, a]) => `<button class="btn" data-h="${a}">${t}</button>`).join('')}</div>` : '') +
+    `</div>`).join('');
+  list.querySelectorAll('button[data-h]').forEach(b => {
+    b.onclick = async () => {
+      if (b.dataset.h === 'recheck') openHealth();
+      else if (b.dataset.h === 'reprobe') {
+        b.textContent = '重连中…'; b.disabled = true;
+        await fetch('/api/llm/reprobe', { method: 'POST' });
+        openHealth();
+      }
+      else if (b.dataset.h === 'restart-asr') {
+        recognition = createRecognition();
+        addFeed({ kind: 'ok', who: '系统', text: '语音识别服务已重启', time: '' });
+        openHealth();
+      }
+    };
+  });
+}
+document.getElementById('healthClose').onclick = () => { document.getElementById('healthView').hidden = true; };
+
+// ── 会前准备 ──
+let envCheckState = { mic: null, asr: null, tts: null, ai: null };
+async function initSetup() {
+  const info = await (await fetch('/api/meeting')).json().catch(() => ({}));
+  document.getElementById('setupTitle').value = info.title || '评审会';
+  document.getElementById('setupDocName').textContent =
+    info.mode === 'agent' ? (info.docPath || '评审文档.docx') : '内置样例文档（演示模式）';
+  document.getElementById('setupDocPath').textContent =
+    info.mode === 'agent' ? '真实 Word · 会议开始后自动开启修订痕迹' : '无需连接 Word · 可在设置中切换为真实 Word';
+  loadSpeakers();
+  runEnvCheck();
+}
+async function runEnvCheck() {
+  const rows = document.getElementById('envRows');
+  rows.innerHTML = '<span class="empty">检查中…</span>';
+  // 客户端三项
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    envCheckState.mic = devices.some(d => d.kind === 'audioinput');
+  } catch { envCheckState.mic = false; }
+  envCheckState.asr = speechSupported;
+  envCheckState.tts = 'speechSynthesis' in window;
+  // 服务端两项
+  let env = null;
+  try { env = await (await fetch('/api/env-check')).json(); } catch {}
+  envCheckState.ai = env ? !env.ai.degraded : false;
+  const docOk = env ? env.doc.ok : false;
+  const docPill = document.getElementById('setupDocPill');
+  docPill.className = 'status-pill ' + (docOk ? 'ok' : 'bad');
+  docPill.innerHTML = docOk ? `${ic('circleCheck', 11)} 文档可用` : `${ic('circleX', 11)} 文档不可用`;
+
+  const ROWS = [
+    ['mic', '麦克风', envCheckState.mic ? '检测到录音设备' : '未检测到录音设备或未授权'],
+    ['wave', '语音识别', envCheckState.asr ? 'Web Speech API 可用' : '当前浏览器不支持，请使用 Edge'],
+    ['volume', '朗读 TTS', envCheckState.tts ? `语速 ${RATES[rateSlider.value].toFixed(1)}× · 音量 ${volSlider.value}` : '浏览器不支持语音合成'],
+    ['robot', 'AI 服务', env ? (env.ai.degraded ? `${env.ai.engine} · 已降级为规则模式` : `${env.ai.engine} · 语义分类与决议提取在本地完成`) : '服务不可达'],
+  ];
+  rows.innerHTML = ROWS.map(([icon, name, desc], i) => {
+    const ok = [envCheckState.mic, envCheckState.asr, envCheckState.tts, !env || !env.ai.degraded][i];
+    return `<div class="env-row"><div class="l"><span class="env-icon">${ic(icon, 15)}</span>` +
+      `<div><div class="n">${name}</div><div class="d">${escapeHtml(desc)}</div></div></div>` +
+      `<span class="s ${ok ? 'ok' : 'bad'}">${ic(ok ? 'circleCheck' : 'circleX', 11)} ${ok ? '正常' : '异常'}</span></div>`;
+  }).join('');
+  const allOk = envCheckState.mic && envCheckState.asr && envCheckState.tts && docOk;
+  const check = document.getElementById('setupCheck');
+  check.className = 'check' + (allOk ? '' : ' bad');
+  document.getElementById('setupCheckIcon').innerHTML = ic(allOk ? 'circleCheck' : 'shield', 14);
+  document.getElementById('setupCheckText').textContent =
+    allOk ? '全部检查通过，可以开始会议' : '存在异常项，仍可以演示模式开始会议';
+  document.getElementById('btnStartMeeting').disabled = false;
+}
+async function loadSpeakers() {
+  try {
+    const r = await fetch('/api/speakers');
+    const d = await r.json();
+    renderSpeakers(d.speakers);
+    // 同步发言下拉框
+    document.getElementById('speaker').innerHTML =
+      d.speakers.map(s => `<option>${escapeHtml(s.name)}</option>`).join('');
+  } catch {}
+}
+function renderSpeakers(list) {
+  const ROLE_LABEL = { chairperson: '组长 · 高风险确认人', secretary: '秘书 · 操作员', expert: '专家', unknown: '参会人' };
+  document.getElementById('speakerRows').innerHTML = list.map(s => {
+    const [bg, fg] = avatarColor(s.name);
+    return `<div class="speaker-row"><div class="l">` +
+      `<span class="sp-avatar" style="background:${bg};color:${fg}">${escapeHtml(s.name.slice(0, 1))}</span>` +
+      `<span class="n">${escapeHtml(s.name)}</span>` +
+      `<span class="role-tag ${s.role}">${ROLE_LABEL[s.role] || s.role}</span></div>` +
+      `<span class="s ok" style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--c-text2)">${ic('circleCheck', 11)} 已注册</span></div>`;
+  }).join('');
+}
+document.getElementById('btnAddSpeaker').onclick = async () => {
+  const name = prompt('参会人姓名：');
+  if (!name || !name.trim()) return;
+  const role = prompt('角色（chairperson=组长 / secretary=秘书 / expert=专家）：', 'expert') || 'expert';
+  await fetch('/api/speakers', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name.trim(), role }),
+  });
+  loadSpeakers();
+};
+async function startMeeting() {
+  const title = document.getElementById('setupTitle').value.trim() || '评审会';
+  await postSettings({ title });
+  document.getElementById('meetingName').textContent = title;
+  await fetch('/api/meeting/start', { method: 'POST' });
+  showView('main');
+}
+
+// ── 导出页（结束会议）──
 async function endMeeting() {
   send({ type: 'end' });
   const resp = await fetch('/api/meeting/end', { method: 'POST' });
-  const data = await resp.json();
-  if (data.export) {
-    addFeed({ kind: 'decision', who: '系统', text: '已导出：' + JSON.stringify(data.export), time: '' });
-  }
+  await resp.json().catch(() => ({}));
+  const summary = await (await fetch('/api/export/summary')).json().catch(() => null);
+  renderExportView(summary);
+  showView('export');
 }
+function renderExportView(s) {
+  if (!s) return;
+  document.getElementById('exportTitle').textContent = s.title || '评审会';
+  // 未解决事项
+  const pendingBox = document.getElementById('exportPending');
+  if (s.pending && s.pending.length) {
+    pendingBox.hidden = false;
+    document.getElementById('exportPendingTitle').textContent = `仍有 ${s.pending.length} 项未解决事项`;
+    document.getElementById('exportPendingList').innerHTML = s.pending
+      .map(p => `<div class="item">${escapeHtml(shortId(p.id))} ${escapeHtml(p.title)}：${escapeHtml(p.reason)}</div>`).join('');
+  } else pendingBox.hidden = true;
+  // 统计
+  const STATS = [
+    ['utterances', '发言记录'], ['topics', '议题总数'], ['applied', '已应用修改'],
+    ['revoked', '已撤销'], ['failed', '执行失败'],
+  ];
+  document.getElementById('exportStats').innerHTML = STATS.map(([k, t]) =>
+    `<div class="stat"><span class="n">${s.stats[k] ?? 0}</span><span class="t">${t}</span></div>`).join('');
+  // 文件
+  const files = s.files || {};
+  const FILES = [
+    ['final', '定稿 DOCX（无修订痕迹）'],
+    ['tracked', '含修订痕迹 DOCX'],
+    ['minutes', '会议纪要（Markdown）'],
+  ];
+  let html = FILES.map(([k, n]) => {
+    const path = files[k];
+    return `<div class="export-file"><div><div class="n">${n}</div>` +
+      `<div class="p">${path ? escapeHtml(path) : (files.docxNote ? escapeHtml(files.docxNote) : '未导出')}</div></div>` +
+      `<span class="status-pill ${path ? 'ok' : 'info'}">${path ? '已导出' : '未导出'}</span></div>`;
+  }).join('');
+  html += `<div class="export-file"><div><div class="n">审计记录（JSON）</div>` +
+    `<div class="p">经「审计与修改回放」页导出，含完整事件链</div></div>` +
+    `<button class="btn" onclick="location.href='/api/audit/download'">导出</button></div>`;
+  document.getElementById('exportFiles').innerHTML = html;
+}
+function closeMeeting() {
+  document.getElementById('exportFiles').innerHTML =
+    '<div class="export-file"><div class="n">会议已关闭，可关闭本页面。</div></div>';
+}
+
+// ── 设置 / 导航 ──
+function openSettings() { document.getElementById('settingsModal').classList.add('show'); }
+function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+document.getElementById('navSettings').onclick = openSettings;
+document.getElementById('navExport').onclick = async () => {
+  await fetch('/api/export');
+  const summary = await (await fetch('/api/export/summary')).json().catch(() => null);
+  renderExportView(summary);
+  showView('export');
+};
+document.querySelectorAll('.modal-mask').forEach(m => {
+  m.addEventListener('click', (e) => { if (e.target === m && m.id !== 'confirmModal') m.classList.remove('show'); });
+});
+
+syncStatusDots();
+bootView();
 </script>
 </body>
 </html>
