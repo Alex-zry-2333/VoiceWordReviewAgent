@@ -166,5 +166,7 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
 - 已推送到 `git@github.com:Alex-zry-2333/VoiceWordReviewAgent.git`（SSH，仓库为 SHA-256 格式）。提交：`9e73b41`（v0.2.0 重构+语义层）、`4455ae4`（CI）。
 - 认证坑：GitHub 添加公钥报"格式不对"多半是从聊天窗口复制混入了不可见字符——本机有 `~/.ssh/id_rsa`（RSA 3072）和 `~/.ssh/id_ed25519` 两把钥匙，后者短、不易复制错，已绑定账号，SSH 连接自动优先使用。排障时用 `tr -d '\r\n' < pub文件 | clip` 直接进剪贴板最稳。
 - CI 坑：SHA-256 仓库不能用 `actions/checkout@v4`（init 固定按 SHA-1 初始化，两个 job 都会在 checkout 步直接失败），必须用 v6.0.3+（actions/checkout#2439 修复）或在 job 环境设 `GIT_DEFAULT_HASH: sha256`。
+- CI 坑2：pip 的注释只能用 `#` 开头，`;` 会被当作环境标记分隔符直接报 `Invalid requirement`（requirements.txt 里注释 pywin32 的两行曾因此让 CI 安装依赖失败）。
+- CI 首次全绿：2026-12-08，run 47958913100，Python 79 个 pytest + TS 63 个 vitest 均通过。
 - CI：`.github/workflows/ci.yml`，push/PR 到 main 触发，两个 job：ubuntu + Python 3.12 跑 `cd server && pytest -q`（79 个）；ubuntu + Node 20 跑 `npm ci && npm run build && npm run test`（63 个）。server 代码不 import pywin32，Linux runner 可跑全部 pytest；不跑 word-agent 和真实 Word 测试。
 - 无 gh CLI、无 PAT；查 Actions 状态用匿名 API：`curl https://api.github.com/repos/Alex-zry-2333/VoiceWordReviewAgent/actions/runs`。
