@@ -160,3 +160,10 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
    - Redis 实际部署与崩溃恢复演练。
    - CRITICAL 策略分歧（硬拦截 vs 逐字确认）待用户决定后再动。
 4. 保持现有安全策略，遇到 CRITICAL 行为分歧时先说明并让用户决定。
+
+**GitHub 推送与 CI（2026-12-08）**：
+
+- 已推送到 `git@github.com:Alex-zry-2333/VoiceWordReviewAgent.git`（SSH，仓库为 SHA-256 格式）。提交：`9e73b41`（v0.2.0 重构+语义层）、`4455ae4`（CI）。
+- 认证坑：GitHub 添加公钥报"格式不对"多半是从聊天窗口复制混入了不可见字符——本机有 `~/.ssh/id_rsa`（RSA 3072）和 `~/.ssh/id_ed25519` 两把钥匙，后者短、不易复制错，已绑定账号，SSH 连接自动优先使用。排障时用 `tr -d '\r\n' < pub文件 | clip` 直接进剪贴板最稳。
+- CI：`.github/workflows/ci.yml`，push/PR 到 main 触发，两个 job：ubuntu + Python 3.12 跑 `cd server && pytest -q`（79 个）；ubuntu + Node 20 跑 `npm ci && npm run build && npm run test`（63 个）。server 代码不 import pywin32，Linux runner 可跑全部 pytest；不跑 word-agent 和真实 Word 测试。
+- 无 gh CLI、无 PAT；查 Actions 状态用匿名 API：`curl https://api.github.com/repos/Alex-zry-2333/VoiceWordReviewAgent/actions/runs`。
