@@ -1,0 +1,3 @@
+FROM C:/Users/CJJ_NUC_XY/Documents/Kimi/Workspaces/V-prog/VoiceWordReviewAgent/models/vwr-classifier-v3-bf16.gguf
+PARAMETER temperature 0.1
+PARAMETER num_ctx 4096

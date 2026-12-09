@@ -32,6 +32,14 @@ VoiceWordReviewAgent/
 │   │   └── word-adapter.ts    # Word 适配器 (11 tests ✓)
 │   └── reader/
 │       └── document-reader.ts # 文档朗读器
+├── server/                    # Python 评审服务（Web 交互界面 + 语义引擎）
+├── word-agent/                # Word 本地代理（真实 .docx 修订写入）
+├── datagen/                   # 训练数据生成与评估（pipeline + 437 条数据集）
+├── training/                  # Qwen3-1.7B LoRA 微调脚本与 Ollama 部署配置
+├── docs/                      # 调研报告（轻量模型语义解析方案等）
+├── scripts/                   # 服务启停脚本
+├── 启动评审服务.vbs            # ★ 单一入口：无窗口启动服务并自动打开浏览器
+├── 停止评审服务.vbs
 └── tests/                     # 63 tests, all passing
 ```
 
@@ -72,11 +80,17 @@ npm run build   # TypeScript → dist/
 
 ## 实际使用（交互界面）
 
+**推荐：双击根目录 `启动评审服务.vbs`** — 单一入口，无黑框后台启动全部服务
+（Python 评审服务 + Word 本地代理），并自动打开浏览器操作界面。
+关闭时双击 `停止评审服务.vbs`。
+
+界面头部可切换 **演示模式 / 真实 Word** 模式，无需重启服务。
+
+命令行方式：
+
 ```bash
 npm run dev     # 启动 Web 交互界面（默认 http://localhost:7100）
 ```
-
-或直接双击根目录的 `启动交互界面.bat`。
 
 界面功能：三栏布局（实时 Word 文档预览 / 会议发言流 / 议题与决议面板），支持
 麦克风语音输入（浏览器支持时用 Web Speech API，否则自动回退到 Windows 系统语音识别）、
@@ -92,13 +106,26 @@ npm run demo            # 命令行交互模式（不依赖 Word，用 txt 文�
 
 自定义被评审的 Word 文档：`node demo/web-server.mjs --doc "D:\path\to\文件.docx"`
 
+## 本地微调小模型（语义解析）
+
+语义分类默认由本地 **Qwen3-1.7B + LoRA** 微调模型 `vwr-classifier` 承担，
+单条延迟 0.7–1.4 秒，完全离线可用：
+
+- **数据集**：`datagen/data/`（437 训练 / 46 验证，由 qwen3.5:9b 生成并自动打标）
+- **训练**：`training/`（Unsloth LoRA，WSL2 + RTX 3060，约 7 分钟）
+- **部署**：GGUF 导出 → `ollama create vwr-classifier`，服务端 `--llm-model vwr-classifier`
+- **评估**：`python datagen/eval_finetuned.py vwr-classifier`，6 典型案例全对（v3 BF16）
+
+> 经验：Q4_K_M 量化会稳定误判边界样本（如把闲聊判成引用），生产用 **BF16**。
+> 详见 `training/README.md` 的版本对比与 `docs/轻量模型语义解析调研.md`。
+
 ## 技术栈
 
-- **运行时**: Node.js ≥ 18, TypeScript 5.5
+- **运行时**: Node.js ≥ 18, TypeScript 5.5；Python 3.11+（评审服务）
 - **ASR**: FunASR (Paraformer) / Whisper
 - **TTS**: System.Speech / Edge-TTS / CosyVoice
 - **Word**: DSH office-* 工具 / Office.js
-- **LLM**: Qwen2.5-7B (语义分类/指代消解)
+- **LLM**: 微调 Qwen3-1.7B（语义分类，Ollama 部署）；qwen3.5:9b（数据生成/兜底）
 
 ## 设计参考
 

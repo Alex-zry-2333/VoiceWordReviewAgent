@@ -10,5 +10,4 @@ server/output/
 # 本地环境与大型训练产物
 /.venv/
 models/
-datagen/
 unsloth_compiled_cache/
