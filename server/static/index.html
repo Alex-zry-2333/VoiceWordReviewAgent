@@ -136,6 +136,19 @@
   .msg .time { font-size: 11px; color: var(--c-text3); flex: none; }
   .msg .text { font-size: 13px; line-height: 20px; color: var(--c-text); }
   .msg .note-line { font-size: 11px; line-height: 16px; color: var(--c-text3); }
+  .msg .note-line.warn { color: var(--c-warning); display: flex; align-items: center; gap: 5px; }
+  .locate-bar {
+    display: flex; align-items: center; gap: 8px; margin: 0 18px; padding: 8px 12px;
+    border-radius: var(--r-md); font-size: 12px; border: 1px solid var(--c-border);
+    background: var(--c-brand-soft); color: var(--c-text2);
+  }
+  .locate-bar.miss { background: var(--c-warning-soft); border-color: #FDE68A; color: var(--c-warning); }
+  .locate-bar .spacer { flex: 1; }
+  .locate-bar button {
+    border: none; border-radius: var(--r-sm); padding: 4px 10px; font-size: 12px; cursor: pointer;
+    background: var(--c-brand); color: #fff; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .paper mark.locate-hit { background: #FEF08A; border-radius: 3px; padding: 0 1px; }
   .msg .topic-link {
     display: inline-flex; align-items: center; gap: 4px; border: none; background: none;
     font-size: 11px; font-weight: 600; color: var(--c-brand); padding: 0; cursor: pointer;
@@ -286,6 +299,14 @@
   }
   .speaker-row .l { display: flex; align-items: center; gap: 10px; }
   .speaker-row .n { font-size: 13px; font-weight: 600; }
+  .vp-badge, .vp-btn {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 12px;
+    border-radius: 999px; padding: 4px 10px; cursor: pointer; border: 1px solid transparent;
+  }
+  .vp-badge { background: var(--c-success-soft, #ECFDF5); color: var(--c-success, #16A34A); border-color: #BBF7D0; }
+  .vp-btn { background: var(--c-surface); color: var(--c-text2); border-color: var(--c-border); }
+  .vp-btn:hover { color: var(--c-brand); border-color: var(--c-brand); }
+  .vp-btn:disabled { opacity: .6; cursor: default; }
   .sp-avatar {
     width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
     font-size: 12px; font-weight: 600;
@@ -571,8 +592,12 @@
           <span class="pane-title">文档同步预览</span>
           <span class="doc-badge" id="docModeBadge"><span id="docModeBadgeIcon"></span><span id="docModeBadgeText">Word 当前原文</span></span>
         </div>
+        <div class="group">
+          <button class="btn" id="btnLocate" title="定位选中文本或当前议题目标"><span id="btnLocateIcon"></span>在 Word 中定位</button>
+        </div>
       </div>
     </div>
+    <div class="locate-bar" id="locateBar" hidden></div>
     <div class="paper-wrap"><div class="paper" id="docText">加载中…</div></div>
     <div class="readbar">
       <div class="group">
@@ -803,6 +828,8 @@ const ICONS = {
   volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   link: '<path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>',
+  warning: '<path d="M12 3 1.8 20.2h20.4L12 3z"/><path d="M12 9.5v5M12 17.5v.5"/>',
+  locate: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/><circle cx="12" cy="12" r="7.2"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   userPlus: '<circle cx="9" cy="8" r="3.5"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M17 8v6M14 11h6"/>',
   wave: '<path d="M3 12h2l2-6 3 12 3-16 3 14 2-6 2 2h1"/>',
@@ -859,6 +886,7 @@ async function bootView() {
       initSetup();
     } else {
       showView('main');
+      loadSpeakers();  // 直接进入主工作台时也要填充发言下拉框
     }
   } catch { showView('main'); }
 }
@@ -961,6 +989,7 @@ function connect() {
     else if (msg.type === 'confirm') showConfirm(msg);
     else if (msg.type === 'tts') handleTts(msg);
     else if (msg.type === 'read') handleRead(msg);
+    else if (msg.type === 'doc_locate') handleDocLocate(msg);
     else if (msg.type === 'settings') applySettingsToUI(msg.settings);
     else if (msg.type === 'agent') {
       agentConnected = !!msg.connected;
@@ -974,6 +1003,64 @@ connect();
 function send(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
 }
+
+// ── 在 Word 中定位（设计稿：在 Word 中定位 / 以当前文档内容重新定位目标）────
+// 优先级：预览区选中文本 > 当前议题目标文本；命中后在同步预览高亮并滚动，
+// 真实 Word 模式下由 word-agent 同步定位高亮；未命中时给出重新定位入口。
+let lastTopicTarget = null;  // { oldText, newText, topicId }
+let lastLocateMiss = null;   // 未命中的目标，供「重新定位」使用
+
+function locateTargetText() {
+  const sel = String(window.getSelection?.() || '').trim();
+  if (sel) return sel;
+  if (lastTopicTarget) return lastTopicTarget.oldText;
+  return '';
+}
+async function locateInDoc(text) {
+  const target = (text || locateTargetText()).trim();
+  const bar = document.getElementById('locateBar');
+  if (!target) {
+    bar.hidden = false;
+    bar.className = 'locate-bar miss';
+    bar.innerHTML = `${ic('warning', 12)} 请先在预览区选中文本，或打开一个议题后再定位`;
+    return;
+  }
+  bar.hidden = false;
+  bar.className = 'locate-bar';
+  bar.innerHTML = `${ic('locate', 12)} 正在定位「${escapeHtml(target.slice(0, 24))}」…`;
+  await fetch('/api/doc/locate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: target }),
+  }).catch(() => handleDocLocate({ found: false, text: target, matches: [] }));
+}
+function handleDocLocate(msg) {
+  const bar = document.getElementById('locateBar');
+  bar.hidden = false;
+  const raw = docText.textContent;
+  const idx = msg.found ? raw.indexOf(msg.text) : -1;
+  if (msg.found && idx >= 0) {
+    lastLocateMiss = null;
+    docText.innerHTML =
+      escapeHtml(raw.slice(0, idx)) +
+      `<mark class="locate-hit">${escapeHtml(raw.slice(idx, idx + msg.text.length))}</mark>` +
+      escapeHtml(raw.slice(idx + msg.text.length));
+    docText.querySelector('.locate-hit')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    bar.className = 'locate-bar';
+    bar.innerHTML = `${ic('locate', 12)} 已定位：第 ${msg.matches[0].paragraph} 段 · 共 ${msg.count} 处 · Word 已同步定位高亮` +
+      `<span class="spacer"></span><button onclick="document.getElementById('locateBar').hidden=true">知道了</button>`;
+    clearTimeout(handleDocLocate._t);
+    handleDocLocate._t = setTimeout(() => { docText.textContent = raw; }, 6000);
+  } else {
+    lastLocateMiss = msg.text;
+    bar.className = 'locate-bar miss';
+    const retry = lastTopicTarget && lastTopicTarget.newText && msg.text !== lastTopicTarget.newText
+      ? `<button onclick="locateInDoc(lastTopicTarget.newText)">${ic('locate', 12)} 以当前文档内容重新定位目标</button>` : '';
+    bar.innerHTML = `${ic('warning', 12)} 未找到「${escapeHtml(String(msg.text || '').slice(0, 24))}」· 该段文字可能已被人工手动修改` +
+      `<span class="spacer"></span>${retry}<button onclick="document.getElementById('locateBar').hidden=true">关闭</button>`;
+  }
+}
+document.getElementById('btnLocate').onclick = () => locateInDoc();
+setIcon('btnLocateIcon', 'locate', 12);
 
 // ── 实时发言流 ──
 const KIND_META = {
@@ -1020,21 +1107,27 @@ function renderFeed() {
     const lowConfidence = item.kind === 'utterance'
       && typeof item.confidence === 'number'
       && item.confidence < serverSettings.confidenceThreshold;
+    // 多人重叠发言（设计稿：多人重叠发言 · 置信度 0.42 · 未触发自动处理）
+    const overlap = item.kind === 'utterance' && item.overlap;
     const div = document.createElement('div');
     div.className = 'msg' + (meta.note ? ' note' : '') + (lowConfidence ? ' unknown' : (meta.bg ? ' ' + meta.bg : ''));
     if (meta.note) {
       div.innerHTML = `<div class="text">${escapeHtml(item.who)} · ${escapeHtml(item.text)}</div>`;
     } else {
-      const [bg, fg] = lowConfidence ? ['#FDE68A', 'var(--c-warning)'] : avatarColor(item.who);
-      const tag = lowConfidence
-        ? '<span class="tag warning">未识别</span>'
-        : (meta.tag ? `<span class="tag ${meta.tag[1]}">${meta.tag[0]}</span>` : '');
+      const [bg, fg] = (lowConfidence || overlap) ? ['#FDE68A', 'var(--c-warning)'] : avatarColor(item.who);
+      const tag = overlap
+        ? '<span class="tag warning">多人重叠</span>'
+        : lowConfidence
+          ? '<span class="tag warning">未识别</span>'
+          : (meta.tag ? `<span class="tag ${meta.tag[1]}">${meta.tag[0]}</span>` : '');
       const topicLink = item.topicId
         ? `<button class="topic-link" onclick="openTopicDrawer('${item.topicId}')">${ic('link', 10)}关联议题 ${escapeHtml(shortId(item.topicId))}</button>`
         : '';
-      const noteLine = lowConfidence
-        ? `<div class="note-line">置信度 ${item.confidence.toFixed(2)} · 低于阈值 ${serverSettings.confidenceThreshold} · 仅记录，不触发自动处理</div>`
-        : '';
+      const noteLine = overlap
+        ? `<div class="note-line warn">${ic('warning', 11)} 多人重叠发言 · 置信度 ${(item.confidence ?? 0).toFixed(2)} · 未触发自动处理</div>`
+        : lowConfidence
+          ? `<div class="note-line">置信度 ${item.confidence.toFixed(2)} · 低于阈值 ${serverSettings.confidenceThreshold} · 仅记录，不触发自动处理</div>`
+          : '';
       div.innerHTML =
         `<div class="meta"><div class="meta-l">` +
         `<span class="avatar" style="background:${bg};color:${fg}">${escapeHtml(String(item.who).slice(0, 1))}</span>` +
@@ -1397,6 +1490,8 @@ async function loadTopicDetail(topicId) {
   document.getElementById('drawerStatus').textContent = statusText;
 
   const dec = d.decision;
+  // 记录当前议题目标，供「在 Word 中定位」使用
+  lastTopicTarget = dec ? { oldText: dec.oldText, newText: dec.newText, topicId: d.topic.id } : null;
   let html = `<div class="d-title">${escapeHtml(d.topic.id)} · ${escapeHtml(d.topic.title)}</div>`;
   if (dec) {
     html += `<div class="d-loc">目标文本：「${escapeHtml(dec.oldText.slice(0, 40))}」 · 确认人：${escapeHtml(dec.confirmedBy || '—')}</div>`;
@@ -1462,6 +1557,9 @@ async function loadTopicDetail(topicId) {
   } else {
     foot.innerHTML = `<div class="row"><button class="btn" data-act="close">返回继续讨论</button></div>`;
   }
+  if (dec) {
+    foot.innerHTML = `<div class="row"><button class="btn" data-act="locate">${ic('locate', 12)} 在 Word 中定位</button></div>` + foot.innerHTML;
+  }
   foot.querySelectorAll('button').forEach(b => {
     b.onclick = () => drawerAction(b.dataset.act, topicId, dec && dec.id);
   });
@@ -1470,6 +1568,7 @@ async function loadTopicDetail(topicId) {
 async function drawerAction(act, topicId, decisionId) {
   const post = (url) => fetch(url, { method: 'POST' });
   if (act === 'close') { closeTopicDrawer(); return; }
+  if (act === 'locate') { locateInDoc(); return; }  // 不关闭抽屉，便于对照
   if (act === 'execute' && decisionId) send({ type: 'execute', decisionId });
   if (act === 'retry' && decisionId) await post(`/api/decisions/${encodeURIComponent(decisionId)}/retry`);
   if (act === 'mark-done' && decisionId) await post(`/api/decisions/${encodeURIComponent(decisionId)}/mark-done`);
@@ -1706,12 +1805,52 @@ function renderSpeakers(list) {
   const ROLE_LABEL = { chairperson: '组长 · 高风险确认人', secretary: '秘书 · 操作员', expert: '专家', unknown: '参会人' };
   document.getElementById('speakerRows').innerHTML = list.map(s => {
     const [bg, fg] = avatarColor(s.name);
+    const vp = s.voiceprint
+      ? `<button class="vp-badge" title="声纹采样 ${s.voiceprintMeta?.durationSec ?? '?'}s · 点击撤销" onclick="revokeVoiceprint(this)" data-name="${escapeHtml(s.name)}">${ic('circleCheck', 11)} 声纹已注册</button>`
+      : `<button class="vp-btn" onclick="enrollVoiceprint(this)" data-name="${escapeHtml(s.name)}">${ic('mic', 11)} 注册声纹</button>`;
     return `<div class="speaker-row"><div class="l">` +
       `<span class="sp-avatar" style="background:${bg};color:${fg}">${escapeHtml(s.name.slice(0, 1))}</span>` +
       `<span class="n">${escapeHtml(s.name)}</span>` +
       `<span class="role-tag ${s.role}">${ROLE_LABEL[s.role] || s.role}</span></div>` +
-      `<span class="s ok" style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--c-text2)">${ic('circleCheck', 11)} 已注册</span></div>`;
+      vp + `</div>`;
   }).join('');
+}
+// ── 声纹注册（设计稿：会前准备 · 参会人「声纹已注册」徽标）──────────────────
+// 说明：浏览器 Web Speech API 不支持真正的声纹识别，这里完成的是 3 秒
+// 麦克风采样 + 注册状态登记；采样数据不出浏览器。
+async function enrollVoiceprint(btn) {
+  const name = btn.dataset.name;
+  btn.disabled = true;
+  let stream = null;
+  try {
+    // 某些内嵌浏览器不弹授权框也不拒绝，8 秒无响应按不可用处理
+    stream = await Promise.race([
+      navigator.mediaDevices.getUserMedia({ audio: true }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000)),
+    ]);
+  } catch {
+    btn.textContent = '麦克风不可用';
+    setTimeout(() => { loadSpeakers(); }, 1600);
+    return;
+  }
+  const DUR = 3;
+  for (let t = DUR; t >= 1; t--) {
+    btn.textContent = `采样中 ${t}s…`;
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  stream.getTracks().forEach(t => t.stop());
+  btn.textContent = '登记中…';
+  await fetch(`/api/speakers/${encodeURIComponent(name)}/voiceprint`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ durationSec: DUR }),
+  }).catch(() => {});
+  loadSpeakers();
+}
+async function revokeVoiceprint(btn) {
+  const name = btn.dataset.name;
+  if (!confirm(`撤销「${name}」的声纹注册？`)) return;
+  await fetch(`/api/speakers/${encodeURIComponent(name)}/voiceprint`, { method: 'DELETE' }).catch(() => {});
+  loadSpeakers();
 }
 document.getElementById('btnAddSpeaker').onclick = async () => {
   const name = prompt('参会人姓名：');

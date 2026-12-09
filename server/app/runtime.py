@@ -14,6 +14,7 @@ import asyncio
 import itertools
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -112,7 +113,11 @@ class MeetingRuntime:
 
         # 发言人表（实例属性，可经 /api/speakers 注册）与会中设置
         self.speakers: dict[str, dict[str, Any]] = {k: dict(v) for k, v in SPEAKERS.items()}
+        for sp in self.speakers.values():
+            sp.setdefault("voiceprint", None)
         self.paused = False
+        # 多人重叠发言检测：上一条非合成发言的（说话人, 单调时钟）
+        self._last_utterance_mark: tuple[str, float] | None = None
         self.settings: dict[str, Any] = {
             "ttsRate": 1.0,
             "ttsVolume": 80,
@@ -339,8 +344,10 @@ class MeetingRuntime:
     # 发言处理
     # ========================================================================
 
-    def make_utterance(self, speaker_name: str, text: str) -> Utterance:
-        sp = SPEAKERS.get(speaker_name, {"id": f"sp-{speaker_name}", "role": SpeakerRole.EXPERT})
+    def make_utterance(self, speaker_name: str, text: str, overlap: bool = False) -> Utterance:
+        sp = self.speakers.get(
+            speaker_name, {"id": f"sp-{speaker_name}", "role": SpeakerRole.EXPERT}
+        )
         return Utterance(
             id=f"U-{next(self._utterance_seq)}",
             timestamp=now_iso(),
@@ -349,10 +356,26 @@ class MeetingRuntime:
             speaker_role=sp["role"],
             text=text,
             type=UtteranceType.UNKNOWN,
-            confidence=0.95,
+            confidence=0.42 if overlap else 0.95,
             is_final=True,
-            is_overlapping=False,
+            is_overlapping=overlap,
         )
+
+    def _detect_overlap(self, speaker: str) -> bool:
+        """多人重叠发言检测（设计稿：「多人重叠发言 · 未触发自动处理」）。
+
+        单麦克风 + Web Speech API 无法做真正的声学重叠检测，这里采用
+        会议场景的时间窗启发式：上一条发言结束不到 OVERLAP_WINDOW_SEC，
+        又收到**另一位**说话人的发言，即判定为重叠抢话。
+        """
+        mark = self._last_utterance_mark
+        self._last_utterance_mark = (speaker, time.monotonic())
+        if not mark:
+            return False
+        last_speaker, last_ts = mark
+        return last_speaker != speaker and (time.monotonic() - last_ts) < self.OVERLAP_WINDOW_SEC
+
+    OVERLAP_WINDOW_SEC = 1.5
 
     async def process_utterance(self, speaker: str, text: str, synthetic: bool = False) -> None:
         text = text.strip()
@@ -378,18 +401,27 @@ class MeetingRuntime:
                 await self.feed_item("classify", "系统", "TTS 播放中，发言已丢弃（防回声）")
                 return
 
-        utterance = self.make_utterance(speaker, text)
+        overlap = False if synthetic else self._detect_overlap(speaker)
+        utterance = self.make_utterance(speaker, text, overlap=overlap)
         if not synthetic:
-            await self.feed_item("utterance", speaker, text, {"confidence": utterance.confidence})
+            await self.feed_item(
+                "utterance", speaker, text,
+                {"confidence": utterance.confidence, "overlap": overlap},
+            )
+            if overlap:
+                await self.feed_item(
+                    "classify", "系统",
+                    f"多人重叠发言 · 置信度 {utterance.confidence:.2f} · 未触发自动处理",
+                )
         await self.store.append_utterance(utterance)
         await self.coordinator.process_utterance(utterance)
 
-        # 分类结果反馈
+        # 分类结果反馈（重叠发言置信度 0.42 低于处理阈值，协调器不会分类，跳过反馈）
         log = self.coordinator.get_audit_log()
         last = next(
             (e for e in reversed(log) if e.event_type.value == "utterance.classified"), None
         )
-        if last and not synthetic:
+        if last and not synthetic and not overlap:
             score = last.payload.get("score")
             engine = last.payload.get("engine") or "rule"
             engine_label = "小模型" if str(engine).startswith("llm") else "规则"
@@ -400,9 +432,11 @@ class MeetingRuntime:
             await self.feed_item("classify", "语义分类", text_out)
 
         # 直接执行模式（显式开关）：提案自动由组长确认共识 → editMode 决定是否自动执行
+        # 设计稿：多人重叠发言不触发自动处理，仅记录并提示
         if (
             self.direct_mode
             and not synthetic
+            and not overlap
             and last
             and last.payload.get("classifiedType") == "proposal"
         ):
@@ -500,6 +534,8 @@ class MeetingRuntime:
                 "name": name,
                 "role": sp["role"].value,
                 "utteranceCount": counts.get(sp["id"], 0),
+                "voiceprint": bool(sp.get("voiceprint")),
+                "voiceprintMeta": sp.get("voiceprint"),
             }
             for name, sp in self.speakers.items()
         ]
@@ -513,11 +549,68 @@ class MeetingRuntime:
         except ValueError:
             speaker_role = SpeakerRole.EXPERT
         if name not in self.speakers:
-            self.speakers[name] = {"id": f"sp-{name}", "role": speaker_role}
+            self.speakers[name] = {"id": f"sp-{name}", "role": speaker_role, "voiceprint": None}
         else:
             self.speakers[name]["role"] = speaker_role
         await self.push_state()
         return self.list_speakers()
+
+    # ── 声纹注册（设计稿：会前准备 · 参会人「声纹已注册」徽标）────────────────
+    # 说明：浏览器 Web Speech API 不具备声纹识别能力，此处登记的是「该参会人
+    # 已完成声纹采样」的状态与采样元信息，供会前检查与发言归属提示使用。
+
+    async def enroll_voiceprint(self, name: str, duration_sec: float) -> list[dict[str, Any]]:
+        sp = self.speakers.get(name)
+        if not sp:
+            raise ValueError(f"参会人不存在：{name}")
+        sp["voiceprint"] = {
+            "enrolledAt": now_iso(),
+            "durationSec": max(0.0, round(float(duration_sec), 1)),
+        }
+        await self.feed_item("decision", "系统", f"{name} 声纹已注册（采样 {sp['voiceprint']['durationSec']}s）")
+        await self.push_state()
+        return self.list_speakers()
+
+    async def revoke_voiceprint(self, name: str) -> list[dict[str, Any]]:
+        sp = self.speakers.get(name)
+        if not sp:
+            raise ValueError(f"参会人不存在：{name}")
+        sp["voiceprint"] = None
+        await self.feed_item("decision", "系统", f"{name} 声纹注册已撤销")
+        await self.push_state()
+        return self.list_speakers()
+
+    # ========================================================================
+    # 文档定位（设计稿：「在 Word 中定位」/「以当前文档内容重新定位目标」）
+    # ========================================================================
+
+    async def locate_text(self, text: str) -> dict[str, Any]:
+        """在文档中定位文本：mock 走内存文档，真实 Word 走 word-agent FIND。
+
+        结果广播给所有浏览器（type=doc_locate），前端据此在同步预览中高亮；
+        真实 Word 模式下 word-agent 已同步完成选择/高亮。
+        """
+        text = text.strip()
+        if not text:
+            return {"found": False, "count": 0, "matches": [], "text": text}
+        try:
+            matches = await self.adapter.find_text(text)
+        except Exception as error:  # noqa: BLE001
+            logger.warning("文档定位失败: %s", error)
+            matches = []
+        result = {
+            "found": bool(matches),
+            "count": len(matches),
+            "matches": [{"paragraph": m.paragraph, "offset": m.offset} for m in matches],
+            "text": text,
+            "mode": self.mode,
+        }
+        await self.broadcast({"type": "doc_locate", **result})
+        await self.feed_item(
+            "decision", "系统",
+            f"在文档中定位「{text[:20]}」：" + (f"命中 {len(matches)} 处" if matches else "未找到，可能已被手动修改"),
+        )
+        return result
 
     # ========================================================================
     # 议题详情与失败处理（设计稿：议题详情抽屉 / 执行失败）

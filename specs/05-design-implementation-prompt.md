@@ -127,3 +127,30 @@ hash 路由：`#/setup` `#/main` `#/export`；审计、设置、异常为覆盖�
 - [ ] 审计页筛选与导出 JSON 可用
 - [ ] 导出页统计与文件清单正确；未解决事项列出
 - [ ] pytest 全绿；浏览器 1440 视口无布局破损
+
+## 六、补充迭代（第二轮）：设计稿剩余三项
+
+首轮标注为「后端无对应能力」的三项，经评估后按以下方式落地：
+
+### 1. 声纹注册（会前准备 · 参会人「声纹已注册」徽标）
+
+- 后端：`POST /api/speakers/{name}/voiceprint`（登记，body `durationSec`）、`DELETE /api/speakers/{name}/voiceprint`（撤销）；`GET /api/speakers` 每项带 `voiceprint` / `voiceprintMeta`（enrolledAt、durationSec）
+- 前端：会前页参会人行右侧 — 未注册显示「注册声纹」按钮（点击申请麦克风、3 秒采样倒计时、登记），已注册显示绿色「声纹已注册」徽标（点击可撤销）
+- 边界说明：Web Speech API 无真正声纹识别能力，登记的是「已完成采样」状态与元信息，采样数据不出浏览器；不做发言自动归属
+
+### 2. 在 Word 中定位（文档预览工具条 / 议题抽屉）
+
+- 后端：`POST /api/doc/locate`（body `text`）→ 经 `adapter.find_text`（mock 内存文档 / word-agent FIND 工具）返回 `{found, count, matches:[{paragraph, offset}]}`，并广播 WS `doc_locate`
+- 前端：文档预览头部「在 Word 中定位」按钮 — 定位目标优先级：预览区选中文本 > 当前议题目标；命中后预览内 `<mark>` 高亮 + 滚动居中 + 状态条（6 秒后还原）；未命中显示警示条「该段文字可能已被人工手动修改」+「以当前文档内容重新定位目标」按钮（改用 newText 重试）
+- 议题抽屉底部新增「在 Word 中定位」操作（不关闭抽屉）
+
+### 3. 多人重叠发言检测（发言卡片警示）
+
+- 后端：`process_utterance` 时间窗启发式（`OVERLAP_WINDOW_SEC = 1.5s` 内不同说话人相继发言 → 重叠）；重叠发言 `is_overlapping=True`、`confidence=0.42`，feed 带 `overlap` 标志 + 系统提示，**跳过直连模式自动确认**（设计稿：未触发自动处理）
+- 前端：发言卡片渲染「多人重叠」warning 标签 + 警示行「多人重叠发言 · 置信度 0.42 · 未触发自动处理」
+- 边界说明：单麦克风无法做声学重叠检测，时间窗启发式是会议场景的合理近似
+
+### 验收补充
+
+- [x] pytest 新增 9 项（test_meeting_features.py）全绿，总计 88 项
+- [ ] 浏览器实测：声纹注册/撤销、定位命中与未命中重试、重叠发言卡片

@@ -296,6 +296,36 @@ async def api_speakers_add(payload: dict[str, Any]) -> JSONResponse:
     return JSONResponse({"ok": True, "speakers": speakers})
 
 
+# ── 声纹注册（设计稿：会前准备 · 参会人「声纹已注册」徽标）───────────────────
+
+
+@app.post("/api/speakers/{name}/voiceprint")
+async def api_voiceprint_enroll(name: str, payload: dict[str, Any]) -> JSONResponse:
+    try:
+        speakers = await _rt().enroll_voiceprint(name, float(payload.get("durationSec", 0)))
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=404)
+    return JSONResponse({"ok": True, "speakers": speakers})
+
+
+@app.delete("/api/speakers/{name}/voiceprint")
+async def api_voiceprint_revoke(name: str) -> JSONResponse:
+    try:
+        speakers = await _rt().revoke_voiceprint(name)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=404)
+    return JSONResponse({"ok": True, "speakers": speakers})
+
+
+# ── 文档定位（设计稿：「在 Word 中定位」/ 失败重定位）────────────────────────
+
+
+@app.post("/api/doc/locate")
+async def api_doc_locate(payload: dict[str, Any]) -> JSONResponse:
+    result = await _rt().locate_text(str(payload.get("text", "")))
+    return JSONResponse(result)
+
+
 # ── 议题详情与失败处理（设计稿：议题详情抽屉 / 执行失败）─────────────────────
 
 
