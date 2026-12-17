@@ -19,6 +19,78 @@ def make_runtime(tmp_path) -> MeetingRuntime:
     )
 
 
+class FakeBrowser:
+    """收集 broadcast 消息的假浏览器连接。"""
+
+    def __init__(self) -> None:
+        self.messages: list[dict] = []
+
+    async def send_json(self, msg: dict) -> None:
+        self.messages.append(msg)
+
+
+# ── R1：文档增量推送（change-gating + 段落补丁）─────────────────────────────
+
+
+def test_push_doc_incremental_patch(tmp_path):
+    rt = make_runtime(tmp_path)
+    browser = FakeBrowser()
+
+    async def scenario():
+        rt.add_browser(browser)
+        await rt.push_doc()  # 首次全量
+        assert browser.messages[-1]["type"] == "doc"
+
+        # 同段落数、只改一段 → 增量补丁
+        rt.mock_transport.set_document('第一条 项目名称为"XX系统升级改造项目"。\n第二条 项目总预算为180万元。')
+        await rt.push_doc()
+        patch = browser.messages[-1]
+        assert patch["type"] == "docPatch"
+        assert patch["ops"] == [{"index": 1, "text": "第二条 项目总预算为180万元。"}]
+
+        # 无变化 → 不再推送
+        count = len(browser.messages)
+        await rt.push_doc()
+        assert len(browser.messages) == count
+
+        # 段落数变化 → 回退全量
+        rt.mock_transport.set_document("第一条。\n第二条。\n第三条新增。")
+        await rt.push_doc()
+        assert browser.messages[-1]["type"] == "doc"
+
+    asyncio.run(scenario())
+
+
+# ── R1：外部改动检测（人工手动修改优先，自动执行让路）────────────────────────
+
+
+def test_external_change_detection_and_resume(tmp_path):
+    rt = make_runtime(tmp_path)
+    browser = FakeBrowser()
+
+    async def scenario():
+        rt.add_browser(browser)
+        assert await rt.check_external_change(SAMPLE) is False  # 建立基准
+        assert await rt.check_external_change(SAMPLE) is False  # 无变化
+
+        changed = SAMPLE.replace("120万元", "180万元")
+        assert await rt.check_external_change(changed) is True
+        assert rt.external_hold is True
+        assert rt.coordinator.auto_execute_gate() is False
+        # 全量重推 + 告警 feed
+        assert any(m.get("type") == "doc" for m in browser.messages)
+        assert any(
+            m.get("type") == "feed" and "手动修改" in m["item"]["text"]
+            for m in browser.messages
+        )
+
+        await rt.resume_auto_execute()
+        assert rt.external_hold is False
+        assert rt.coordinator.auto_execute_gate() is True
+
+    asyncio.run(scenario())
+
+
 # ── 声纹注册 ─────────────────────────────────────────────────────────────
 
 

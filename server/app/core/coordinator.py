@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from pydantic import Field
 
@@ -218,6 +218,8 @@ class MeetingCoordinator(EventEmitter):
         # 审计外发钩子（P4 双写 Redis / 文件），同步签名，异常不影响主流程
         self._audit_sink = audit_sink
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        # 外部自动执行闸门（由 runtime 注入）：返回 False 时本轮决议转人工执行
+        self.auto_execute_gate: Callable[[], bool] | None = None
 
         # 初始化模块
         self._topic_manager = TopicManager(on_audit=self._add_audit)
@@ -616,12 +618,18 @@ class MeetingCoordinator(EventEmitter):
 
         self.emit("decisionConfirmed", {"topic": topic, "decision": decision})
 
-        # 根据配置决定是否自动执行
+        # 根据配置决定是否自动执行（外部闸门：如检测到文档被手动修改时暂停自动执行）
         should_auto_execute = self._config.edit_mode == "auto" or (
             self._config.edit_mode == "semi_auto"
             and proposal.risk_level == RiskLevel.LOW
             and self._config.auto_execute_low_risk
         )
+        if (
+            should_auto_execute
+            and self.auto_execute_gate is not None
+            and not self.auto_execute_gate()
+        ):
+            should_auto_execute = False
 
         if should_auto_execute:
             await self.execute_decision(decision.id)

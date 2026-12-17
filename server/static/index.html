@@ -593,6 +593,7 @@
           <span class="doc-badge" id="docModeBadge"><span id="docModeBadgeIcon"></span><span id="docModeBadgeText">Word 当前原文</span></span>
         </div>
         <div class="group">
+          <button class="btn" id="btnResumeAuto" hidden title="手动修改 Word 后自动执行已暂停，点击恢复" style="border-color:var(--c-danger);color:var(--c-danger)">恢复自动执行</button>
           <button class="btn" id="btnOpenDoc" title="打开本地 .docx / .md / .txt 文档">打开文档</button>
           <button class="btn" id="btnNewDoc" title="从 Markdown 新建文档">新建文档</button>
           <button class="btn" id="btnLocate" title="定位选中文本或当前议题目标"><span id="btnLocateIcon"></span>在 Word 中定位</button>
@@ -1010,6 +1011,14 @@ function connect() {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'feed') addFeed(msg.item);
     else if (msg.type === 'doc') { docText.textContent = msg.text; }
+    else if (msg.type === 'docPatch') {
+      // 段落级增量补丁：只替换变化的行，避免大文档全文重渲染
+      const lines = docText.textContent.split('\n');
+      for (const op of msg.ops || []) {
+        if (op.index >= 0 && op.index < lines.length) lines[op.index] = op.text;
+      }
+      docText.textContent = lines.join('\n');
+    }
     else if (msg.type === 'state') renderState(msg);
     else if (msg.type === 'confirm') showConfirm(msg);
     else if (msg.type === 'tts') handleTts(msg);
@@ -1279,6 +1288,12 @@ function renderState(s) {
   if (s.mode === 'agent') {
     agentConnected = !!s.agentConnected;
     syncStatusDots();
+  }
+  // 手动修改 Word 后的「恢复自动执行」提示按钮
+  const btnResume = document.getElementById('btnResumeAuto');
+  if (btnResume) {
+    btnResume.hidden = !s.externalHold;
+    btnResume.onclick = () => send({ type: 'resume-auto' });
   }
   if (s.reader) handleRead({ type: 'read', state: s.reader.state, paragraphIndex: s.reader.paragraphIndex, paragraphCount: s.reader.paragraphCount });
 

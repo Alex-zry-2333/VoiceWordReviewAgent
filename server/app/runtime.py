@@ -143,6 +143,13 @@ class MeetingRuntime:
         self._utterance_seq = itertools.count(1)
         self._started = False
 
+        # 文档增量推送基准与外部改动检测（R1：借鉴 Freefall change-gating + 人工接管优先）
+        self._last_doc_paragraphs: list[str] | None = None
+        self.external_hold = False  # 检测到 Word 手动修改时置位：暂停自动执行
+        self._external_watch_task: asyncio.Task[Any] | None = None
+        self._last_internal_edit_at = 0.0  # 最近一次系统内部修改的单调时钟
+        self.coordinator.auto_execute_gate = lambda: not self.external_hold
+
         self._wire_events()
 
     # ========================================================================
@@ -208,6 +215,7 @@ class MeetingRuntime:
             "title": self.meeting_title,
             "startedAt": self._session_started_at(),
             "paused": self.paused,
+            "externalHold": self.external_hold,
             "classifier": getattr(self.coordinator._classifier, "engine_name", "rule"),
             "agentConnected": self.agent_transport.connected if self.agent_transport else None,
             "reader": {
@@ -248,7 +256,24 @@ class MeetingRuntime:
             return
         text = re.sub(r"[\r\v\x07\x0b\x0c]+", "\n", text)
         text = re.sub(r"\n{2,}", "\n", text)
-        await self.broadcast({"type": "doc", "text": text})
+        paragraphs = text.split("\n")
+        prev = self._last_doc_paragraphs
+        self._last_doc_paragraphs = paragraphs
+        # 首次或段落数变化 → 全量推送；少量段落变化 → 增量补丁；无变化不推（change-gating）
+        if prev is None or len(prev) != len(paragraphs):
+            await self.broadcast({"type": "doc", "text": text})
+            return
+        ops = [
+            {"index": i, "text": current}
+            for i, (old, current) in enumerate(zip(prev, paragraphs, strict=True))
+            if old != current
+        ]
+        if not ops:
+            return
+        if len(ops) > max(4, len(paragraphs) // 3):
+            await self.broadcast({"type": "doc", "text": text})
+        else:
+            await self.broadcast({"type": "docPatch", "ops": ops})
 
     async def snapshot_for_new_client(self) -> list[dict[str, Any]]:
         """新浏览器接入时推送的初始消息序列。"""
@@ -280,6 +305,7 @@ class MeetingRuntime:
         )
         if self.mode == "agent":
             await self.feed_item("decision", "系统", "等待 word-agent 接入后操作真实 Word 文档…")
+        self._start_external_watch()
 
     async def end_meeting(self) -> dict[str, Any]:
         session = await self.coordinator.end_meeting()
@@ -337,6 +363,7 @@ class MeetingRuntime:
             assert self.mock_transport is not None
             self.mock_transport.set_document(self._sample_text)
         self.adapter._cache_dirty = True
+        self._last_doc_paragraphs = None  # 强制下一次全量推送
         await self.feed_item("decision", "系统", "文档已重置为初始样例")
         await self.push_doc()
 
@@ -364,10 +391,77 @@ class MeetingRuntime:
             self._sample_text = text
             self.document_path = path
         self.adapter._cache_dirty = True
+        self._last_doc_paragraphs = None  # 强制全量推送新文档
+        self.external_hold = False  # 换文档后恢复自动执行
         await self.feed_item("decision", "系统", f"已打开文档：{title or path}")
         await self.push_doc()
         await self.push_state()
         return {"ok": True, "title": title or path, "mode": self.mode}
+
+    async def stop(self) -> None:
+        """停止后台任务（模式热切换/服务关闭时调用，防止观察者泄漏）。"""
+        if self._external_watch_task is not None:
+            self._external_watch_task.cancel()
+            self._external_watch_task = None
+
+    # ========================================================================
+    # 外部改动检测（人工在 Word 中修改优先，自动执行让路）
+    # ========================================================================
+
+    EXTERNAL_WATCH_INTERVAL = 3.0
+    _INTERNAL_EDIT_GRACE = 5.0  # 内部修改后的宽限窗口（秒），避免误判为外部改动
+
+    def _start_external_watch(self) -> None:
+        if self.mode != "agent" or self._external_watch_task is not None:
+            return
+        self._external_watch_task = asyncio.create_task(self._external_watch_loop())
+
+    async def _external_watch_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(self.EXTERNAL_WATCH_INTERVAL)
+                if not (self.agent_transport and self.agent_transport.connected):
+                    continue
+                if time.monotonic() - self._last_internal_edit_at < self._INTERNAL_EDIT_GRACE:
+                    continue
+                try:
+                    text = await self.adapter.get_text()
+                except Exception:  # noqa: BLE001 — 读取失败跳过本轮
+                    continue
+                text = re.sub(r"[\r\v\x07\x0b\x0c]+", "\n", text)
+                text = re.sub(r"\n{2,}", "\n", text)
+                await self.check_external_change(text)
+        except asyncio.CancelledError:
+            pass
+
+    async def check_external_change(self, text: str) -> bool:
+        """对比推送基准检测外部改动。返回是否有外部改动（可独立测试）。
+
+        系统内部修改会即时 push_doc 刷新基准，能走到"不一致"分支的都是外部改动。
+        """
+        last = self._last_doc_paragraphs
+        if last is None:
+            self._last_doc_paragraphs = text.split("\n")
+            return False
+        current = text.split("\n")
+        if current == last:
+            return False
+        self._last_doc_paragraphs = current
+        self.external_hold = True
+        await self.broadcast({"type": "doc", "text": text})
+        await self.feed_item(
+            "error",
+            "系统",
+            "检测到 Word 文档被手动修改，已同步预览；自动执行已暂停，点「恢复自动执行」继续",
+        )
+        await self.push_state()
+        return True
+
+    async def resume_auto_execute(self) -> None:
+        """人工确认后恢复自动执行。"""
+        self.external_hold = False
+        await self.feed_item("ok", "系统", "已恢复自动执行")
+        await self.push_state()
 
     # ========================================================================
     # 发言处理
@@ -1038,6 +1132,7 @@ class MeetingRuntime:
 
         def on_edit(data: dict[str, Any]) -> None:
             async def _after_edit() -> None:
+                self._last_internal_edit_at = time.monotonic()  # 宽限窗口内不算外部改动
                 result = data["result"]
                 if result.success:
                     await self.adapter.save()  # 立即写盘，防止 Word 异常关闭丢失修改

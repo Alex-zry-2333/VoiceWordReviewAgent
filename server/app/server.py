@@ -145,6 +145,7 @@ async def lifespan(app: FastAPI):
     )
     yield
     _stop_word_agent()
+    await runtime.stop()
     await runtime.store.close()
 
 
@@ -306,6 +307,7 @@ async def api_switch_mode(payload: dict[str, Any]) -> JSONResponse:
         else:
             _stop_word_agent()
         try:
+            await old_runtime.stop()
             await old_runtime.store.close()
         except Exception:  # noqa: BLE001
             pass
@@ -549,6 +551,8 @@ async def _handle_browser_message(rt: MeetingRuntime, ws: WebSocket, msg: dict[s
                 await rt.reset_document()
             except Exception as error:
                 await rt.feed_item("error", "系统", f"重置失败：{error}")
+        elif msg_type == "resume-auto":
+            await rt.resume_auto_execute()
         elif msg_type == "end":
             await rt.end_meeting()
         elif msg_type == "export":

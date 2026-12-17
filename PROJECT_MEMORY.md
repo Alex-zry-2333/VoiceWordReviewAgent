@@ -173,6 +173,7 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
 - **文档选择/创建**：`POST /api/doc/open`（filename+content[base64?] 或 path），支持 .docx（python-docx 提取）/.md/.txt；agent 模式下 md/txt 自动转 .docx（`_markdown_to_docx`）再让 word-agent 打开；`MeetingRuntime.open_document` 会更新 `_sample_text`（重置恢复为新文档）并写入 `settings["doc"]`（模式热切换保留）。前端文档面板加「打开文档/新建文档」按钮与 Markdown 新建弹窗。
 - **环境**：.venv 已装 pywin32（word-agent 真实 Word 模式修复）与 python-docx；server/requirements.txt 已加 python-docx。
 - **借鉴 Freefall（Skydive 开源平替）的迭代路线**：仓库克隆在 `../references/freefall`（项目外，MIT）。R1 push_doc 段落级增量推送 + Word 外部改动检测让路；R2 高频指令（同意/朗读/打断）规则先行跳过模型；R3 评审服务 MCP 化；R4（v4 模型）行式命令输出 + 增量解析。可移植模块：`brain/stream_guard.py`（流式去重）、`commands.py`（解析容错）、`safety/gate.py`（离线兜底）。
+- **R1 已完成（2026-12-17，95 测试全绿 + 现场验证 docPatch）**：`runtime.push_doc` 段落 diff——首/段落数变→全量 `doc`，少量变化（≤max(4, 段落数//3)）→`docPatch {ops:[{index,text}]}`，无变化不推；`_last_doc_paragraphs` 为基线（reset/open_document 置 None）。外部改动检测：agent 模式 3s 轮询（`_start_external_watch`），检测到与基线不一致→置 `external_hold=True`、全量重推、feed 告警，`coordinator.auto_execute_gate`（返回 False 时本轮决议转 awaitingExecution 人工分支）；内部修改 5s 宽限（`_last_internal_edit_at`）。前端 WS 加 `docPatch` 分支（按行替换），文档面板加红边「恢复自动执行」按钮（`resume-auto` WS 消息→`resume_auto_execute`）。`state_snapshot` 加 `externalHold`。模式切换/lifespan 关闭时调 `runtime.stop()` 取消 watch task。验证脚本 `server/scripts/e2e_docpatch_check.py`。
 
 ## 10. 新会话首要任务
 

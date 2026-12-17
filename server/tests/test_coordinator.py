@@ -15,6 +15,7 @@ from app.core.coordinator import (
 )
 from app.core.models import (
     AuditEventType,
+    MeetingConfig,
     SpeakerRole,
     Utterance,
     UtteranceType,
@@ -346,6 +347,43 @@ class TestMeetingCoordinatorIntegration:
         result = await coordinator.execute_decision(decisions[1].id)
         assert result.success is True
         assert "达到任务书指标" in transport.get_document_text()
+
+    async def test_auto_execute_gate_blocks_then_manual_execute(self, ctx):
+        """外部闸门（如 Word 被手动修改）阻断 auto 模式的自动执行，转人工。"""
+        transport = ctx.transport
+        coordinator2 = MeetingCoordinator(
+            meeting_config=MeetingConfig(edit_mode="auto"),
+            classifier=RuleBasedClassifier(),
+            word_adapter=ctx.coordinator._word_adapter,
+            reader=ctx.reader,
+        )
+        await coordinator2.start_meeting("闸门测试会", "/test/document.docx")
+
+        # 闸门关闭：检测到外部改动，暂停自动执行
+        coordinator2.auto_execute_gate = lambda: False
+
+        awaiting: list[dict] = []
+        coordinator2.on("awaitingExecution", lambda data: awaiting.append(data))
+
+        await coordinator2.process_utterance(
+            make_utterance('把"国际领先水平"改成"满足任务书要求"', "expert_01")
+        )
+        await coordinator2.process_utterance(make_utterance("同意", "expert_02"))
+        await coordinator2.process_utterance(
+            make_utterance("就按这个意见修改", "chair_01")
+        )
+
+        decisions = coordinator2.get_decisions()
+        assert len(decisions) == 1
+        # 闸门阻断：未自动执行，走了 awaitingExecution 人工分支
+        assert len(awaiting) == 1
+        assert "国际领先水平" in transport.get_document_text()
+
+        # 闸门恢复后人工执行成功
+        coordinator2.auto_execute_gate = lambda: True
+        result = await coordinator2.execute_decision(decisions[0].id)
+        assert result.success is True
+        assert "满足任务书要求" in transport.get_document_text()
 
 
 class TestRuleBasedClassifier:
