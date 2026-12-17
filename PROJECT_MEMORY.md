@@ -2,7 +2,7 @@
 
 > 用途：跨会话接续项目背景、已确认决策、实测结论和后续工作。新会话开始时先阅读本文件。
 >
-> 最近整理：2026-12-08
+> 最近整理：2026-12-17
 
 ## 1. 项目目标
 
@@ -10,7 +10,7 @@ VoiceWordReviewAgent 用于真实 Word 文档评审会：持续采集会议语�
 
 项目来源：`git@github.com:Alex-zry-2333/VoiceWordReviewAgent.git`（用户从 Claw 备份恢复；仓库使用 SHA-256 对象格式）。
 
-本地项目根目录：`C:\Users\97852\Documents\ALex的黑曜石\VoiceWordReviewAgent`
+本地项目根目录：`C:\Users\CJJ_NUC_XY\Documents\Kimi\Workspaces\V-prog\VoiceWordReviewAgent`（2026-12 起；旧路径 `C:\Users\97852\Documents\ALex的黑曜石\VoiceWordReviewAgent` 已弃用）
 
 ## 2. 用户已确认的技术方向
 
@@ -136,7 +136,7 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
 - **关键坑（已修）**：WS 单连接上任何"等响应"的操作都不能串行 await——浏览器消息一律 `create_task`（否则守卫确认等不到同连接的应答）；agent attach 补发和接入后初始化也必须放后台任务，因为响应只能由接收循环读取。
 - **测试**：`server/tests/test_server_e2e.py` 7 个端到端用例（真实 uvicorn + WS 客户端 + 假 agent），总计 **70 个测试全绿**。
 - **真实冒烟已验证**（7100 端口 + word-agent + 真实 Word）：低风险直接执行、高风险金额确认后执行、CRITICAL 硬拦截、回读验证、定稿 docx（无修订痕迹）/留痕 docx（w:ins=2 w:del=2）/会议纪要 md 三份导出全部正确。冒烟脚本 `server/smoke_test.py` 可复用。
-- **启动方式**：`启动Python评审服务-真实Word.bat`（core agent 模式 + word-agent 两个窗口）、`启动Python评审服务-演示模式.bat`（mock，无需 Word）。`server/package.json` 的 `npm run dev` 仅供预览器拉起 mock 模式。
+- **启动方式（2026-12-09 起）**：根目录 **`启动评审服务.vbs` 为唯一入口**——无黑框后台拉起全部服务（core + word-agent 静默随行）并自动打开浏览器；`停止评审服务.vbs` 一键停止；`scripts/run-server-hidden.bat` 是底层隐藏窗口脚本。界面头部按钮热切换演示/真实 Word（`POST /api/mode`，无需重启）。旧 `启动Python评审服务-*.bat` 保留但已被取代。
 - **遗留**：持续语音真实会议全流程未验证（浏览器 Web Speech 链路已就绪）；大文档（60+ 页）分段加载未实现（当前仍全文推送 doc 面板）；Redis 实际部署未测（降级文件模式已测）；CRITICAL 硬拦截 vs 逐字确认的策略分歧仍待用户决定。
 
 **小模型语义规范化层（2026-12-08，用户反馈驱动）**：
@@ -145,18 +145,35 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
 - 设计要点：LLM 只做理解与标准化，风险判定仍由守卫硬规则把关；失败/超时/非法 JSON 自动回退规则分类；连续失败 3 次熔断 60 秒；`old_text` 必须从文档摘录原样摘取（防编造），模型没把握给 null 时回退引号模式解析标准化文本。
 - 接线：`ClassifiedUtterance` 新增 normalized_text/structured_suggestion/engine；coordinator `_parse_suggestion` 优先用结构化意图；审计与分类 feed 带引擎标签与标准化文本；前端标题栏显示当前语义引擎（🧠 小模型 / 📏 规则）。
 - 配置：`--llm-endpoint`（默认 `http://localhost:11434/v1`）/`--llm-model`（默认 `qwen2.5:3b`）/`--llm-api-key`/`--llm-disable`，对应环境变量 LLM_ENDPOINT 等。可用任意 OpenAI 兼容端点（Ollama/LM Studio/vLLM/云端）。
-- 本机尚无 Ollama：`安装本地语义模型.bat` 一键安装 Ollama + qwen2.5:3b。未安装时服务自动回退规则分类，不影响使用。
+- 本机 Ollama 已安装（2026-12-09 起），**生产模型为自微调 `vwr-classifier`**（见下节"微调小模型"）。`安装本地语义模型.bat` 的 qwen2.5:3b 方案已被取代。未安装/模型缺失时服务自动回退规则分类，不影响使用。
 - 测试：新增 9 个用例（噪声结构化、口头禅清洗、JSON 容错、回退、熔断、协调器集成、假 HTTP 端点全链路），总计 **79 个测试全绿**。真实 Ollama 模型上的识别质量尚未实测。
+
+**微调小模型 vwr-classifier（2026-12-09 完成，生产在用）**：
+
+- **Ollama 环境（关键坑）**：本机有两个 Ollama 实例——WSL2 里一个**损坏的 0.30.8** 抢占 `localhost:11434`（缺 llama-server，除 qwen3.6 外全部 500）；**必须用 Windows 版 0.40.16：`http://10.10.1.183:11434`**，CLI 用 `OLLAMA_HOST=10.10.1.183:11434` + Windows 版 ollama.exe。
+- **上下文坑**：qwen3.5 默认 262144 上下文会让 Ollama 分配 16GB 缓存、慢 10 倍，已派生 4096 版 `qwen3.5:9b-4k` / `qwen3.6:4k`（Modelfile 在 `training/ollama/`）。qwen3.5 是思考模型，OpenAI 兼容端点不认 `think:false` 会烧光上下文返回空，**必须走原生 `/api/chat` + `"think": false`**（datagen/pipeline.py 的 chat() 已实现）。
+- **数据（`datagen/`）**：qwen3.5:9b-4k 生成 + 自动打标 + 质量校验（JSON 合法、proposal 必有 operation、old_text 必须是文档子串）；`--only/--append` 可定向补少数类。v3 数据集 437 train / 46 val：proposal 220、agreement 62、objection 35、irrelevant 33、verdict 31、read_aloud 27、reference 23、**interruption 仅 6（最弱，出问题先补它）**。
+- **训练（WSL2 + RTX 3060 12GB）**：uv venv `~/train-venv`（torch 2.7.1+cu126 / unsloth / trl 1.15.0 / gguf），基座 `~/models/Qwen3-1.7B`，脚本 `training/train_unsloth.py`（TRL 1.15.0 签名：SFTConfig 用 max_length/warmup_steps，SFTTrainer 用 processing_class）。437×3 epochs ≈ 7 分钟。
+- **导出坑**：Unsloth 转完 Q4_K_M 后会清理 BF16 中间产物，需要 BF16 时用 `~/llama.cpp/convert_hf_to_gguf.py ~/vwr-out/gguf --outtype bf16` 手动补转。
+- **核心结论**：**Q4_K_M 量化会稳定误判边界样本**（"中午去哪吃"→reference），同权重 BF16 全部正确——**生产用 BF16**（4.1GB，0.7–1.4s/条，首条冷启动约 3s）。
+- **版本史**：v1（126 条 F16）verdict 错 → v2（363 条 Q4）verdict 仍错、irrelevant 回退 → **v3（437 条 BF16）6 案例全对 = 生产**。评估：`python datagen/eval_finetuned.py vwr-classifier`。
+- 部署：GGUF 在本地 `models/`（已 gitignore，4GB/1.2GB 不入库）；`training/ollama/Modelfile.vwr` FROM 指向 v3-bf16，`ollama create vwr-classifier` 即可重建。启动器 bat 参数：`--llm-endpoint http://10.10.1.183:11434/v1 --llm-model vwr-classifier`。
+
+**GitHub 推送（2026-12-17）**：
+
+- 提交 `d77769e`（datagen/training/docs/VBS 启动器/README 更新，18 文件）已推送，本地与远端同步。
+- **网络反转**：GitHub HTTPS/API 直连已通（2s 内），但 **SSH（22 与 ssh.github.com:443）被拦**——此前记录的"SSH 推送正常"已不适用，当前只能走 HTTPS；gh-proxy.com 仍可用于 fetch。
+- 认证：无存储凭证、GCM 弹窗在非交互环境挂起；本次用一次性 fine-grained PAT 推送（未持久化），下次推送需用户重新提供或手动推。
 
 ## 10. 新会话首要任务
 
 1. 阅读本文件和 `specs/04-python-refactor-architecture.md`。
 2. 检查项目当前文件与 Git 状态，确认是否有用户新改动。
-3. P1–P5 已全部完成（70 测试全绿 + 真实 Word 冒烟通过）。后续优先级：
-   - 收集用户对 Python 版的实测反馈（用户正在试用）。
+3. P1–P5 已全部完成（70 测试全绿 + 真实 Word 冒烟通过）；微调小模型 v3 BF16 已上线（6 案例全对）。后续优先级：
+   - 收集用户对 Python 版 + `vwr-classifier` 的实测反馈（真实会议场景判错的句子记录下来，用 `datagen/pipeline.py --only 类型 --append` 定向补数据再训）。
+   - interruption 类仅 6 条样本，实测若暴露问题优先补它。
    - 大文档支持：文档结构缓存、分段加载、语音条款引用定位（第 4 节约束尚未实现）。
    - 持续语音整场会议实测（Edge Web Speech 链路已就绪未实测）。
-   - 装好 Ollama 后实测小模型语义规范化质量（提示词在 llm_classifier.py SYSTEM_PROMPT，可按实测问题迭代）。
    - Redis 实际部署与崩溃恢复演练。
    - CRITICAL 策略分歧（硬拦截 vs 逐字确认）待用户决定后再动。
 4. 保持现有安全策略，遇到 CRITICAL 行为分歧时先说明并让用户决定。
@@ -169,4 +186,5 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
 - CI 坑2：pip 的注释只能用 `#` 开头，`;` 会被当作环境标记分隔符直接报 `Invalid requirement`（requirements.txt 里注释 pywin32 的两行曾因此让 CI 安装依赖失败）。
 - CI 首次全绿：2026-12-08，run 47958913100，Python 79 个 pytest + TS 63 个 vitest 均通过。
 - CI：`.github/workflows/ci.yml`，push/PR 到 main 触发，两个 job：ubuntu + Python 3.12 跑 `cd server && pytest -q`（79 个）；ubuntu + Node 20 跑 `npm ci && npm run build && npm run test`（63 个）。server 代码不 import pywin32，Linux runner 可跑全部 pytest；不跑 word-agent 和真实 Word 测试。
-- 无 gh CLI、无 PAT；查 Actions 状态用匿名 API：`curl https://api.github.com/repos/Alex-zry-2333/VoiceWordReviewAgent/actions/runs`。
+- 无 gh CLI；查 Actions 状态用匿名 API：`curl https://api.github.com/repos/Alex-zry-2333/VoiceWordReviewAgent/actions/runs`。
+- **2026-12-17 更新**：网络环境反转——GitHub HTTPS/API 直连已通、SSH 两端口被拦；推送改走 HTTPS + 一次性 PAT，最新提交 `d77769e`。详见上文"GitHub 推送（2026-12-17）"。
