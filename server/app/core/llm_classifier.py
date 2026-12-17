@@ -37,6 +37,18 @@ ChatFn = Callable[[list[dict[str, str]]], Awaitable[str]]
 VALID_TYPES = {t.value for t in UtteranceType}
 VALID_OPERATIONS = {"replace", "delete", "insert"}
 
+# R2 高频指令快速通道：同意/反对/朗读/打断/裁决等短指令直接走规则（0ms 跳过模型），
+# 只有复杂修改建议才过 LLM。借鉴 Freefall instant.py 的设计。
+# 只接受"关键词命中（score≥0.8）且非提案"的规则结果；含修改动词的句子一律放行给模型。
+_FAST_TYPES = {
+    UtteranceType.AGREEMENT,
+    UtteranceType.OBJECTION,
+    UtteranceType.INTERRUPTION,
+    UtteranceType.READ_ALOUD,
+}
+_FAST_MAX_CHARS = 20
+_EDIT_HINT = re.compile(r"(改|修改|删除|去掉|换成|增加|添加|调整)")
+
 SYSTEM_PROMPT = """你是评审会议的语义标准化引擎。输入是一句语音识别（ASR）转写文本，可能带有停顿、口头禅、重复、含糊指代或同音错字。你的任务：
 
 1. 清洗：去掉"呃、嗯、那个、就是说、然后呢"等口头禅与重复断句，还原为通顺的书面句。
@@ -132,6 +144,11 @@ class LlmSemanticClassifier:
     async def classify(
         self, utterance: Utterance, context: ClassificationContext
     ) -> ClassifiedUtterance:
+        # R2 快速通道：高频短指令直接规则命中，跳过 LLM 调用
+        fast = await self._fast_path(utterance, context)
+        if fast is not None:
+            return fast
+
         if self._llm_active:
             try:
                 output = await self._call_llm(utterance, context)
@@ -153,6 +170,35 @@ class LlmSemanticClassifier:
         return _from_utterance(result, engine="rule-fallback")
 
     # ── 内部 ───────────────────────────────────────────────────────────────
+
+    async def _fast_path(
+        self, utterance: Utterance, context: ClassificationContext
+    ) -> ClassifiedUtterance | None:
+        """高频短指令快速通道：命中则跳过 LLM，未命中返回 None 走正常流程。"""
+        text = utterance.text.strip()
+        if not text or len(text) > _FAST_MAX_CHARS:
+            return None
+
+        # 组长裁决锚定模式（复用 RuleBasedClassifier 的 VERDICT 关键词，match 锚定更严格）。
+        # 规则分类器里"编辑词+目标"预检会把"就按这个意见修改"吞成 proposal，这里先行拦截。
+        for pattern in self._fallback._keywords[UtteranceType.VERDICT]:
+            if pattern.match(text):
+                return _from_utterance(
+                    utterance,
+                    type=UtteranceType.VERDICT,
+                    classification_score=0.9,
+                    engine="rule-fast",
+                )
+
+        # 含修改动词的句子必须走模型（避免把提案或混合句快进成短指令）
+        if _EDIT_HINT.search(text):
+            return None
+
+        # 委托规则分类器，但只接受关键词命中的高频非提案类型
+        result = await self._fallback.classify(utterance, context)
+        if result.type in _FAST_TYPES and result.classification_score >= 0.8:
+            return _from_utterance(result, engine="rule-fast", classification_score=0.9)
+        return None
 
     async def _call_llm(self, utterance: Utterance, context: ClassificationContext) -> SemanticOutput:
         topics = [{"id": t.id, "title": t.title, "status": t.status.value} for t in context.current_topics[:10]]

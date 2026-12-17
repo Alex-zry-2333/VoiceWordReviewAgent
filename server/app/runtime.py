@@ -547,7 +547,12 @@ class MeetingRuntime:
         if last and not synthetic and not overlap:
             score = last.payload.get("score")
             engine = last.payload.get("engine") or "rule"
-            engine_label = "小模型" if str(engine).startswith("llm") else "规则"
+            if str(engine).startswith("llm"):
+                engine_label = "小模型"
+            elif engine == "rule-fast":
+                engine_label = "快速规则"
+            else:
+                engine_label = "规则"
             text_out = f"{engine_label}分类: {last.payload.get('classifiedType')}（置信度 {score}）"
             normalized = last.payload.get("normalizedText")
             if normalized and normalized != text:

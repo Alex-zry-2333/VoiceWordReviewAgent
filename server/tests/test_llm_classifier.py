@@ -121,8 +121,10 @@ class TestLlmClassifier:
             raise ConnectionError("endpoint down")
 
         clf = LlmSemanticClassifier(chat_fn=chat)
-        result = await clf.classify(make_utterance("同意"), make_context())
-        assert result.type == UtteranceType.AGREEMENT  # 规则分类结果
+        # 用非快速通道发言（长句、规则低置信），确保走到 LLM 调用
+        result = await clf.classify(
+            make_utterance("嗯我觉得，可以，就这么办吧，你们觉得呢"), make_context()
+        )
         assert result.engine == "rule-fallback"
 
     async def test_circuit_breaker(self):
@@ -135,10 +137,112 @@ class TestLlmClassifier:
             raise TimeoutError("timeout")
 
         clf = LlmSemanticClassifier(chat_fn=chat, max_failures=3, cooldown_seconds=60)
+        # 用非快速通道发言（超过长度上限），确保每次都尝试 LLM
+        text = "这个方案从技术指标和工程实现两个维度来看都还需要再斟酌一下"
         for _ in range(4):
-            await clf.classify(make_utterance("同意"), make_context())
+            await clf.classify(make_utterance(text), make_context())
         assert calls == 3  # 第 4 次被熔断拦截
         assert clf.engine_name == "rule"
+
+
+class TestFastPath:
+    """R2 高频指令快速通道：短指令跳过 LLM，复杂发言仍走模型。"""
+
+    async def test_agreement_skips_llm(self):
+        calls = 0
+
+        async def chat(messages):
+            nonlocal calls
+            calls += 1
+            return llm_response(type="agreement")
+
+        clf = LlmSemanticClassifier(chat_fn=chat)
+        result = await clf.classify(make_utterance("同意"), make_context())
+        assert result.type == UtteranceType.AGREEMENT
+        assert result.engine == "rule-fast"
+        assert calls == 0  # 未调用 LLM
+
+    async def test_interruption_and_read_aloud_skip_llm(self):
+        async def chat(messages):
+            raise AssertionError("不应调用 LLM")
+
+        clf = LlmSemanticClassifier(chat_fn=chat)
+        r1 = await clf.classify(make_utterance("等一下"), make_context())
+        assert r1.type == UtteranceType.INTERRUPTION
+        assert r1.engine == "rule-fast"
+        r2 = await clf.classify(make_utterance("念一遍"), make_context())
+        assert r2.type == UtteranceType.READ_ALOUD
+        assert r2.engine == "rule-fast"
+
+    async def test_chair_verdict_fast_path(self):
+        """规则分类器会把"就按这个意见修改"吞成 proposal，快速通道先拦截为裁决。"""
+        async def chat(messages):
+            raise AssertionError("不应调用 LLM")
+
+        clf = LlmSemanticClassifier(chat_fn=chat)
+        result = await clf.classify(make_utterance("就按这个意见修改"), make_context())
+        assert result.type == UtteranceType.VERDICT
+        assert result.engine == "rule-fast"
+
+    async def test_proposal_not_fast_pathed(self):
+        """含修改动词的提案必须走模型。"""
+        calls = 0
+
+        async def chat(messages):
+            nonlocal calls
+            calls += 1
+            return llm_response(
+                type="proposal",
+                operation="replace",
+                old_text="优秀",
+                new_text="良好",
+            )
+
+        clf = LlmSemanticClassifier(chat_fn=chat)
+        result = await clf.classify(make_utterance('把"优秀"改成"良好"'), make_context())
+        assert result.type == UtteranceType.PROPOSAL
+        assert result.engine.startswith("llm")
+        assert calls == 1
+
+    async def test_edit_hint_sentence_not_fast_pathed(self):
+        """短但含修改动词的句子（如"同意这么改"）走模型而非快速通道。"""
+        calls = 0
+
+        async def chat(messages):
+            nonlocal calls
+            calls += 1
+            return llm_response(type="agreement", normalized_text="同意这么改")
+
+        clf = LlmSemanticClassifier(chat_fn=chat)
+        result = await clf.classify(make_utterance("同意这么改"), make_context())
+        assert result.type == UtteranceType.AGREEMENT
+        assert calls == 1
+
+    async def test_long_utterance_not_fast_pathed(self):
+        """超过长度上限的发言即使像短指令也走模型。"""
+        calls = 0
+
+        async def chat(messages):
+            nonlocal calls
+            calls += 1
+            return llm_response(type="agreement")
+
+        clf = LlmSemanticClassifier(chat_fn=chat)
+        long_text = "同意这个方案，我觉得整体思路和技术路线都没有问题"
+        result = await clf.classify(make_utterance(long_text), make_context())
+        assert calls == 1
+        assert result.engine.startswith("llm")
+
+    async def test_fallback_still_works_after_fast_path(self):
+        """快速通道不影响失败回退语义：LLM 故障时非快速命中仍回退规则。"""
+        async def chat(messages):
+            raise ConnectionError("endpoint down")
+
+        clf = LlmSemanticClassifier(chat_fn=chat)
+        # 含修改动词 → 跳过快速通道 → LLM 失败 → 规则回退
+        result = await clf.classify(make_utterance('把"优秀"改成"良好"'), make_context())
+        assert result.type == UtteranceType.PROPOSAL
+        assert result.engine == "rule-fallback"
 
 
 class TestLlmCoordinatorIntegration:
