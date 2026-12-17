@@ -1,6 +1,6 @@
-ï»¿' è¯„å®¡æœåŠ¡å”¯ä¸€å…¥å£ï¼ˆæ— çª—å£ï¼‰ï¼šåŒå‡»å¯åŠ¨æœåŠ¡å¹¶è‡ªåŠ¨æ‰“å¼€æµè§ˆå™¨
-' æ¼”ç¤º / çœŸå® Word æ¨¡å¼åœ¨æµè§ˆå™¨ç•Œé¢å³ä¸Šè§’åˆ‡æ¢
-' æ—¥å¿—åœ¨ logs\server.logï¼›åœæ­¢æœåŠ¡ç”¨ã€Œåœæ­¢è¯„å®¡æœåŠ¡.vbsã€
+' ÆÀÉó·şÎñÎ¨Ò»Èë¿Ú£¨ÎŞ´°¿Ú£©£ºË«»÷Æô¶¯·şÎñ²¢×Ô¶¯´ò¿ªä¯ÀÀÆ÷
+' ÑİÊ¾ / ÕæÊµ Word Ä£Ê½ÔÚä¯ÀÀÆ÷½çÃæÓÒÉÏ½ÇÇĞ»»
+' ÈÕÖ¾ÔÚ logs\server.log£»Í£Ö¹·şÎñÓÃ¡¸Í£Ö¹ÆÀÉó·şÎñ.vbs¡¹
 Set sh = CreateObject("WScript.Shell")
 root = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
 sh.Run """" & root & "\scripts\run-server-hidden.bat""", 0, False

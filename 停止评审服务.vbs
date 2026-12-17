@@ -1,7 +1,7 @@
-ï»¿' åœæ­¢æ‰€æœ‰è¯„å®¡æœåŠ¡è¿›ç¨‹ï¼ˆcore / word-agent / äº¤äº’ç•Œé¢ï¼‰
+' Í£Ö¹ËùÓĞÆÀÉó·şÎñ½ø³Ì£¨core / word-agent / ½»»¥½çÃæ£©
 Set sh = CreateObject("WScript.Shell")
 ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'app\.server|web-server\.mjs|word-agent.agent\.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 sh.Run "powershell -NoProfile -WindowStyle Hidden -Command """ & ps & """", 0, True
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh2 = CreateObject("WScript.Shell")
-sh2.Popup "è¯„å®¡æœåŠ¡å·²å…¨éƒ¨åœæ­¢ã€‚", 3, "VoiceWordReviewAgent", 64
+sh2.Popup "ÆÀÉó·şÎñÒÑÈ«²¿Í£Ö¹¡£", 3, "VoiceWordReviewAgent", 64

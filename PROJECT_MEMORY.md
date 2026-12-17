@@ -137,6 +137,8 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
 - **测试**：`server/tests/test_server_e2e.py` 7 个端到端用例（真实 uvicorn + WS 客户端 + 假 agent），总计 **70 个测试全绿**。
 - **真实冒烟已验证**（7100 端口 + word-agent + 真实 Word）：低风险直接执行、高风险金额确认后执行、CRITICAL 硬拦截、回读验证、定稿 docx（无修订痕迹）/留痕 docx（w:ins=2 w:del=2）/会议纪要 md 三份导出全部正确。冒烟脚本 `server/smoke_test.py` 可复用。
 - **启动方式（2026-12-09 起）**：根目录 **`启动评审服务.vbs` 为唯一入口**——无黑框后台拉起全部服务（core + word-agent 静默随行）并自动打开浏览器；`停止评审服务.vbs` 一键停止；`scripts/run-server-hidden.bat` 是底层隐藏窗口脚本。界面头部按钮热切换演示/真实 Word（`POST /api/mode`，无需重启）。旧 `启动Python评审服务-*.bat` 保留但已被取代。
+- **VBS 编码坑（2026-12-17 已踩）**：WSH 只认 ANSI(GBK) 或 UTF-16 BOM，**绝不认 UTF-8 BOM**（报 800A0408 第 1 行第 1 字符无效字符）——VBS 必须保存为 GBK 无 BOM，GitHub 网页显示乱码属正常、不要为显示效果改编码。
+- **端口占用坑（2026-12-17 已踩）**：run-server-hidden.bat 有"7100 已监听则跳过"逻辑，若旧服务残留（曾发现 12-08 的 mock+qwen2.5:3b 进程残留 9 天），双击启动会静默接上旧实例。排障先看 `/api/state` 的 classifier/mode 与进程创建时间，不对就用停止脚本清干净再启。
 - **遗留**：持续语音真实会议全流程未验证（浏览器 Web Speech 链路已就绪）；大文档（60+ 页）分段加载未实现（当前仍全文推送 doc 面板）；Redis 实际部署未测（降级文件模式已测）；CRITICAL 硬拦截 vs 逐字确认的策略分歧仍待用户决定。
 
 **小模型语义规范化层（2026-12-08，用户反馈驱动）**：
