@@ -150,6 +150,93 @@ async def test_mock_mode_low_risk_full_flow(tmp_path):
         server.stop()
 
 
+async def test_doc_open_markdown_and_create(tmp_path):
+    """打开/新建文档：上传 markdown 内容后成为工作文档，重置恢复为该文档。"""
+    server = RunningServer(make_settings(tmp_path))
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"{server.http}/api/doc/open",
+                json={
+                    "filename": "雷达系统评审.md",
+                    "content": "# 雷达系统评审意见书\n\n第一条 项目名称为雷达软件系统\n第二条 建设周期八个月",
+                },
+                timeout=10,
+            )
+            data = resp.json()
+            assert data.get("ok") is True, data
+
+            doc = (await client.get(f"{server.http}/api/doc", timeout=10)).json()
+            assert "雷达软件系统" in doc["text"]
+            assert "升级改造" not in doc["text"]  # 不再是默认样例
+
+        # 重置文档应恢复为这份新打开的文档（open_document 已更新基准文本）
+        async with websockets.connect(f"{server.ws}/ws") as ws:
+            await recv_until(ws, lambda m: m.get("type") == "state")
+            await ws.send(json.dumps({"type": "reset"}))
+            hit, _ = await recv_until(
+                ws, lambda m: m.get("type") == "doc" and "雷达软件系统" in m.get("text", "")
+            )
+            assert "第二条 建设周期八个月" in hit["text"]
+    finally:
+        server.stop()
+
+
+async def test_doc_open_docx_extracts_text(tmp_path):
+    """上传 .docx（base64）：mock 模式提取纯文本作为工作文档。"""
+    import base64
+
+    import docx
+
+    src = tmp_path / "来源文档.docx"
+    document = docx.Document()
+    document.add_heading("气象雷达验收意见", level=1)
+    document.add_paragraph("第一条 系统探测距离不低于 200 公里")
+    document.save(str(src))
+
+    server = RunningServer(make_settings(tmp_path))
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"{server.http}/api/doc/open",
+                json={
+                    "filename": "气象雷达验收意见.docx",
+                    "content": base64.b64encode(src.read_bytes()).decode(),
+                    "encoding": "base64",
+                },
+                timeout=10,
+            )
+            assert resp.json().get("ok") is True
+
+            doc = (await client.get(f"{server.http}/api/doc", timeout=10)).json()
+            assert "气象雷达验收意见" in doc["text"]
+            assert "探测距离" in doc["text"]
+    finally:
+        server.stop()
+
+
+async def test_doc_open_rejects_bad_input(tmp_path):
+    """不支持的格式 / 空内容应返回错误而不是崩溃。"""
+    server = RunningServer(make_settings(tmp_path))
+    try:
+        async with httpx.AsyncClient() as client:
+            bad_fmt = await client.post(
+                f"{server.http}/api/doc/open",
+                json={"filename": "x.exe", "content": "binary"},
+                timeout=10,
+            )
+            assert bad_fmt.status_code == 400
+
+            empty = await client.post(
+                f"{server.http}/api/doc/open",
+                json={"filename": "空.md", "content": "   "},
+                timeout=10,
+            )
+            assert empty.status_code == 500 or "error" in empty.json()
+    finally:
+        server.stop()
+
+
 async def test_high_risk_requires_confirm(tmp_path):
     """高风险金额修改 → 守卫弹确认 → 确认后执行成功。"""
     server = RunningServer(make_settings(tmp_path))

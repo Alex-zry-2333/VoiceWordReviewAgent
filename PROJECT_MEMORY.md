@@ -167,6 +167,13 @@ Web 演示新增了 `directMode`（默认开启）和 `editMode:'auto'`：提案
 - **网络反转**：GitHub HTTPS/API 直连已通（2s 内），但 **SSH（22 与 ssh.github.com:443）被拦**——此前记录的"SSH 推送正常"已不适用，当前只能走 HTTPS；gh-proxy.com 仍可用于 fetch。
 - 认证：无存储凭证、GCM 弹窗在非交互环境挂起；本次用一次性 fine-grained PAT 推送（未持久化），下次推送需用户重新提供或手动推。
 
+**议题二次修改修复 + 文档选择功能（2026-12-17）**：
+
+- **"关联议题后不能再次修改"根因**：议题闭环（含 CONFIRMED 滞留 quirk）后无回到 DISCUSSING 的转换，复用议题时同意/裁决全部落空。修复：`state_machine.py` 新增 `reopened` 转换（CONFIRMED/EXECUTING/APPLIED/VERIFIED/REVOKED/FAILED → DISCUSSING），`_handle_proposal` 复用非活跃议题时触发；`_find_related_topic` 改双向包含匹配（模型 target "第二条预算金额" 能命中标题"第二条"）。回归测试 `test_reproposal_on_applied_topic_reopens_discussion`。
+- **文档选择/创建**：`POST /api/doc/open`（filename+content[base64?] 或 path），支持 .docx（python-docx 提取）/.md/.txt；agent 模式下 md/txt 自动转 .docx（`_markdown_to_docx`）再让 word-agent 打开；`MeetingRuntime.open_document` 会更新 `_sample_text`（重置恢复为新文档）并写入 `settings["doc"]`（模式热切换保留）。前端文档面板加「打开文档/新建文档」按钮与 Markdown 新建弹窗。
+- **环境**：.venv 已装 pywin32（word-agent 真实 Word 模式修复）与 python-docx；server/requirements.txt 已加 python-docx。
+- **借鉴 Freefall（Skydive 开源平替）的迭代路线**：仓库克隆在 `../references/freefall`（项目外，MIT）。R1 push_doc 段落级增量推送 + Word 外部改动检测让路；R2 高频指令（同意/朗读/打断）规则先行跳过模型；R3 评审服务 MCP 化；R4（v4 模型）行式命令输出 + 增量解析。可移植模块：`brain/stream_guard.py`（流式去重）、`commands.py`（解析容错）、`safety/gate.py`（离线兜底）。
+
 ## 10. 新会话首要任务
 
 1. 阅读本文件和 `specs/04-python-refactor-architecture.md`。

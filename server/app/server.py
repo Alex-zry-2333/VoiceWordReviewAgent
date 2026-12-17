@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import logging
 import os
+import re
 import shutil
 import subprocess
 from contextlib import asynccontextmanager
@@ -175,6 +177,99 @@ async def api_doc() -> JSONResponse:
         return JSONResponse({"text": text})
     except Exception as error:
         return JSONResponse({"error": str(error)}, status_code=500)
+
+
+# ── 打开 / 新建文档（支持 .docx / .md / .txt）─────────────────────────────────
+
+
+def _read_docx_text(path: Path) -> str:
+    """提取 docx 纯文本（mock 模式预览用）。"""
+    import docx
+
+    document = docx.Document(str(path))
+    return "\n".join(p.text for p in document.paragraphs if p.text.strip())
+
+
+def _markdown_to_docx(md_text: str, out_path: Path) -> None:
+    """把 Markdown/纯文本转成简易 docx（真实 Word 模式打开 .md 时用）。"""
+    import docx
+
+    document = docx.Document()
+    for line in md_text.splitlines():
+        stripped = line.rstrip()
+        if not stripped.strip():
+            continue
+        if stripped.startswith("### "):
+            document.add_heading(stripped[4:].strip(), level=3)
+        elif stripped.startswith("## "):
+            document.add_heading(stripped[3:].strip(), level=2)
+        elif stripped.startswith("# "):
+            document.add_heading(stripped[2:].strip(), level=1)
+        elif stripped.startswith(("- ", "* ")):
+            document.add_paragraph(stripped[2:].strip(), style="List Bullet")
+        else:
+            document.add_paragraph(stripped)
+    document.save(str(out_path))
+
+
+@app.post("/api/doc/open")
+async def api_doc_open(payload: dict[str, Any]) -> JSONResponse:
+    """打开或新建工作文档。
+
+    payload（两种用法）：
+    - 上传内容：{"filename": "xx.docx|xx.md|xx.txt", "content": "...", "encoding": "base64"?}
+    - 本地路径：{"path": "D:\\docs\\评审.docx"}
+    真实 Word 模式下 .md/.txt 会先转成 .docx 再打开。
+    """
+    rt = _rt()
+    filename = str(payload.get("filename", ""))
+    path = str(payload.get("path", ""))
+    content = payload.get("content")
+    uploads = Path(app.state.settings["output_dir"]) / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+
+    safe_name = re.sub(r'[\\/:*?"<>|]', "_", filename)
+    fmt = Path(safe_name or path).suffix.lower()
+    if fmt not in (".docx", ".md", ".txt"):
+        return JSONResponse({"error": "仅支持 .docx / .md / .txt"}, status_code=400)
+
+    try:
+        if content is not None:
+            if not safe_name:
+                return JSONResponse({"error": "缺少文件名"}, status_code=400)
+            if payload.get("encoding") == "base64":
+                raw = base64.b64decode(content)
+            else:
+                raw = str(content).encode("utf-8")
+            target = uploads / safe_name
+            target.write_bytes(raw)
+            path = str(target)
+        elif not path:
+            return JSONResponse({"error": "缺少文档内容"}, status_code=400)
+        if not Path(path).exists():
+            return JSONResponse({"error": f"文件不存在: {path}"}, status_code=404)
+
+        title = Path(path).stem
+        if rt.mode == "agent":
+            if fmt in (".md", ".txt"):
+                text = Path(path).read_text(encoding="utf-8")
+                docx_path = uploads / f"{title}.docx"
+                _markdown_to_docx(text, docx_path)
+                path = str(docx_path)
+            result = await rt.open_document(path=path, title=title)
+        else:
+            if fmt == ".docx":
+                text = _read_docx_text(Path(path))
+            else:
+                text = Path(path).read_text(encoding="utf-8")
+            result = await rt.open_document(text=text, path=path, title=title)
+
+        # 记住当前文档：模式热切换后仍使用这份
+        app.state.settings["doc"] = path
+        return JSONResponse(result)
+    except Exception as error:  # noqa: BLE001
+        logger.exception("打开文档失败")
+        return JSONResponse({"error": f"打开文档失败: {error}"}, status_code=500)
 
 
 # ── 模式热切换（浏览器端操作，无需重启服务）─────────────────────────────────

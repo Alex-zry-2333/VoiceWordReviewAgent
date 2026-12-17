@@ -426,6 +426,14 @@ class MeetingCoordinator(EventEmitter):
                 u,
             )
             self._topic_manager.transition_topic(topic.id, "discussion_started")
+        elif topic.status not in (
+            TopicStatus.PROPOSED,
+            TopicStatus.DISCUSSING,
+            TopicStatus.CONFLICTED,
+        ):
+            # 议题已闭环/停滞（含 CONFIRMED 滞留 quirk）但同条款又来新修改
+            # → 重新进入讨论，否则后续同意/裁决都不会生效
+            self._topic_manager.transition_topic(topic.id, "reopened")
 
         # 创建或更新提案
         existing_proposal = (
@@ -771,7 +779,11 @@ class MeetingCoordinator(EventEmitter):
         target = (suggestion or {}).get("target") or u.extracted_target
 
         if target:
-            match = next((t for t in topics if target in t.title), None)
+            # 双向包含匹配：模型给的 target 可能比议题标题更具体（"第二条预算金额" vs "第二条"）
+            match = next(
+                (t for t in topics if target in t.title or t.title in target),
+                None,
+            )
             if match:
                 return match
             # 目标明确但不匹配已有议题 → 创建新议题（不复用无关议题）

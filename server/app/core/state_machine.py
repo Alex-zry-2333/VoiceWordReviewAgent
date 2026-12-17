@@ -76,6 +76,20 @@ TRANSITIONS: list[Transition] = [
     ),
     # 失败 → 讨论中（重新讨论）
     Transition([TopicStatus.FAILED], TopicStatus.DISCUSSING, "retry_discussion"),
+    # 已闭环/停滞（已确认/执行中/已应用/已验证/已撤销/失败）→ 讨论中
+    # （同条款再次提出修改时重建议题；CONFIRMED 滞留是 TS 版继承的已知 quirk）
+    Transition(
+        [
+            TopicStatus.CONFIRMED,
+            TopicStatus.EXECUTING,
+            TopicStatus.APPLIED,
+            TopicStatus.VERIFIED,
+            TopicStatus.REVOKED,
+            TopicStatus.FAILED,
+        ],
+        TopicStatus.DISCUSSING,
+        "reopened",
+    ),
 ]
 
 

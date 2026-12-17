@@ -593,7 +593,10 @@
           <span class="doc-badge" id="docModeBadge"><span id="docModeBadgeIcon"></span><span id="docModeBadgeText">Word 当前原文</span></span>
         </div>
         <div class="group">
+          <button class="btn" id="btnOpenDoc" title="打开本地 .docx / .md / .txt 文档">打开文档</button>
+          <button class="btn" id="btnNewDoc" title="从 Markdown 新建文档">新建文档</button>
           <button class="btn" id="btnLocate" title="定位选中文本或当前议题目标"><span id="btnLocateIcon"></span>在 Word 中定位</button>
+          <input type="file" id="docFileInput" accept=".docx,.md,.txt" hidden>
         </div>
       </div>
     </div>
@@ -746,6 +749,28 @@
     <div class="modal-foot">
       <button class="btn" onclick="answerConfirm(false)">拒绝</button>
       <button class="btn primary" id="btnConfirmOk" onclick="answerConfirm(true)">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 新建文档弹窗 ═══ -->
+<div class="modal-mask" id="newDocModal">
+  <div class="modal">
+    <div class="modal-head"><span class="t">新建文档</span><span class="pane-count">支持 Markdown 语法</span></div>
+    <div class="modal-body">
+      <div class="set-row">
+        <div class="l"><span class="n">文档标题</span><span class="d">将作为文件名保存（.md）</span></div>
+        <input id="newDocTitle" placeholder="评审意见书" style="flex:0 0 220px">
+      </div>
+      <div class="set-row" style="flex-direction:column;align-items:stretch">
+        <div class="l"><span class="n">文档内容</span><span class="d">支持 # 标题 / - 列表 / 普通段落</span></div>
+        <textarea id="newDocContent" rows="12" style="width:100%;resize:vertical;font-family:inherit" placeholder="# 项目评审意见书&#10;&#10;第一条 项目名称为&#10;第二条 项目总预算为"></textarea>
+      </div>
+      <div class="modal-note" id="newDocHint">演示模式下直接作为工作文档；真实 Word 模式会先转成 .docx 再打开。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('newDocModal')">取消</button>
+      <button class="btn primary" onclick="submitNewDoc()">创建并打开</button>
     </div>
   </div>
 </div>
@@ -1032,6 +1057,52 @@ async function locateInDoc(text) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: target }),
   }).catch(() => handleDocLocate({ found: false, text: target, matches: [] }));
+}
+
+// ── 打开 / 新建文档（.docx / .md / .txt）─────────────────────────────────
+const docFileInput = document.getElementById('docFileInput');
+document.getElementById('btnOpenDoc').onclick = () => docFileInput.click();
+document.getElementById('btnNewDoc').onclick = () => {
+  document.getElementById('newDocModal').classList.add('show');
+};
+docFileInput.onchange = async () => {
+  const file = docFileInput.files[0];
+  docFileInput.value = '';
+  if (!file) return;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    addFeed({ kind: 'decision', who: '系统', text: `正在打开文档：${file.name}…`, time: '' });
+    const r = await fetch('/api/doc/open', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: file.name, content: btoa(binary), encoding: 'base64' }),
+    });
+    const d = await r.json();
+    if (d.error) addFeed({ kind: 'error', who: '系统', text: '打开文档失败：' + d.error, time: '' });
+  } catch (e) {
+    addFeed({ kind: 'error', who: '系统', text: '打开文档失败: ' + e, time: '' });
+  }
+};
+async function submitNewDoc() {
+  const title = document.getElementById('newDocTitle').value.trim() || '新建文档';
+  const content = document.getElementById('newDocContent').value;
+  const hint = document.getElementById('newDocHint');
+  if (!content.trim()) { hint.textContent = '内容不能为空'; return; }
+  try {
+    const r = await fetch('/api/doc/open', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: title + '.md', content }),
+    });
+    const d = await r.json();
+    if (d.error) { hint.textContent = '创建失败：' + d.error; return; }
+    hint.textContent = '演示模式下直接作为工作文档；真实 Word 模式会先转成 .docx 再打开。';
+    closeModal('newDocModal');
+  } catch (e) {
+    hint.textContent = '创建失败: ' + e;
+  }
 }
 function handleDocLocate(msg) {
   const bar = document.getElementById('locateBar');

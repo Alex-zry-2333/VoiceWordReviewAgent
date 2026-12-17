@@ -280,6 +280,73 @@ class TestMeetingCoordinatorIntegration:
         topics = coordinator.get_topics()
         assert len(topics) == 2
 
+    async def test_reproposal_on_applied_topic_reopens_discussion(self, ctx):
+        """回归：议题已闭环（已应用）后，同一条款再次提出修改应重新进入讨论，
+        否则关联议题的同意/裁决都不会生效（用户反馈：关联议题后不能再次修改）。
+
+        生产环境中小模型会给出条款级 target（如"第二条"），议题标题即条款名，
+        后续同条款修改因 target ⊆ 标题而复用议题。此处用包装分类器模拟该路径。"""
+        coordinator, transport = ctx.coordinator, ctx.transport
+
+        # 包装规则分类器：为提案附加条款级 target（模拟 vwr-classifier 的结构化输出）
+        base_classifier = coordinator._classifier
+
+        class ClauseClassifier:
+            async def classify(self, utterance, context):
+                result = await base_classifier.classify(utterance, context)
+                if result.type == UtteranceType.PROPOSAL:
+                    import re
+                    parsed = re.search(r'把"(.+?)"改成"(.+?)"', utterance.text)
+                    if parsed:
+                        # 模拟小模型返回的结构化建议（含条款级 target）
+                        result.structured_suggestion = {
+                            "operation": "replace",
+                            "old_text": parsed.group(1),
+                            "new_text": parsed.group(2),
+                            "target": "第二条",
+                        }
+                return result
+
+        coordinator._classifier = ClauseClassifier()
+
+        # 第一轮：提案 → 同意 → 组长确认 → 执行
+        await coordinator.process_utterance(
+            make_utterance('把"国际领先水平"改成"满足任务书要求"', "expert_01")
+        )
+        await coordinator.process_utterance(make_utterance("同意", "expert_02"))
+        await coordinator.process_utterance(make_utterance("就按这个意见修改", "chair_01"))
+
+        decisions = coordinator.get_decisions()
+        assert len(decisions) == 1
+        result = await coordinator.execute_decision(decisions[0].id)
+        assert result.success is True
+        assert "满足任务书要求" in transport.get_document_text()
+
+        topic = coordinator.get_topics()[0]
+        assert topic.title == "第二条"
+        # 已知 quirk（TS 版继承）：执行成功后议题停留在 CONFIRMED 而非 APPLIED
+        assert topic.status in ("CONFIRMED", "APPLIED", "VERIFIED")
+
+        # 第二轮：同一条款（target"第二条" ⊆ 标题）再次提出修改 → 应重建议题讨论
+        await coordinator.process_utterance(
+            make_utterance('把"满足任务书要求"改成"达到任务书指标"', "expert_02")
+        )
+
+        topics = coordinator.get_topics()
+        assert len(topics) == 1  # 复用原议题
+        assert topics[0].status == "DISCUSSING"
+
+        # 同意 → 组长确认 → 应产生第二个决议并执行成功
+        await coordinator.process_utterance(make_utterance("同意", "expert_01"))
+        await coordinator.process_utterance(make_utterance("就按这个意见修改", "chair_01"))
+
+        decisions = coordinator.get_decisions()
+        assert len(decisions) == 2
+
+        result = await coordinator.execute_decision(decisions[1].id)
+        assert result.success is True
+        assert "达到任务书指标" in transport.get_document_text()
+
 
 class TestRuleBasedClassifier:
     classifier = RuleBasedClassifier()

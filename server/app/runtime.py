@@ -340,6 +340,35 @@ class MeetingRuntime:
         await self.feed_item("decision", "系统", "文档已重置为初始样例")
         await self.push_doc()
 
+    async def open_document(
+        self, *, path: str = "", text: str = "", title: str = ""
+    ) -> dict[str, Any]:
+        """热切换工作文档（浏览器端「打开/新建文档」）。
+
+        - mock 模式：直接替换内置文档文本（重置将恢复为这份新文档）
+        - agent 模式：让 word-agent 打开指定 .docx 并开启修订
+        """
+        if self.mode == "agent":
+            if not path:
+                raise ValueError("真实 Word 模式需要文档路径")
+            if not self.agent_transport or not self.agent_transport.connected:
+                raise RuntimeError("word-agent 未连接，无法打开文档")
+            self.document_path = path
+            await self.adapter.connect(path)
+            await self.adapter.set_track_revisions(True)
+        else:
+            if not text.strip():
+                raise ValueError("文档内容为空")
+            assert self.mock_transport is not None
+            self.mock_transport.set_document(text)
+            self._sample_text = text
+            self.document_path = path
+        self.adapter._cache_dirty = True
+        await self.feed_item("decision", "系统", f"已打开文档：{title or path}")
+        await self.push_doc()
+        await self.push_state()
+        return {"ok": True, "title": title or path, "mode": self.mode}
+
     # ========================================================================
     # 发言处理
     # ========================================================================
